@@ -393,7 +393,7 @@ function startListening(autoSend=false){
  const Speech=window.SpeechRecognition||window.webkitSpeechRecognition;
  if(!Speech){el('hint').textContent='Voice input is unavailable in this browser. Type pannunga Sir.';return}
  if(listening){try{reco.stop()}catch{}return}
- if(wakeReco){try{wakeReco.abort()}catch{}wakeReco=null}
+ detachWake();
  try{
   reco=new Speech();
   reco.lang=recoLang();
@@ -413,7 +413,7 @@ function startListening(autoSend=false){
    listening=false;el('mic').textContent='Mic';
    if(e.error==='not-allowed'||e.error==='service-not-allowed')el('hint').textContent='Mic permission vendum Sir — Mic button tap panni allow pannunga, illana type pannunga.';
   };
-  reco.onend=()=>{listening=false;el('mic').textContent='Mic'};
+  reco.onend=()=>{listening=false;el('mic').textContent='Mic';if(wakeOn&&!submitted)scheduleWake()};
   listening=true;el('mic').textContent='Listening…';
   el('hint').textContent=autoSend?'Kekuren Sir... pesunga; mudichadhum automatic-a anuppuren. Mic tap panna off aagum.':'Kekuren Sir... pesunga, illana type pannunga. Mic tap panna off aagum.';
   reco.start();
@@ -421,6 +421,8 @@ function startListening(autoSend=false){
 }
 el('mic').onclick=()=>startListening(true);
 let wakeOn=false,wakeReco=null,wakeTimer=null;
+function detachWake(){clearTimeout(wakeTimer);wakeTimer=null;const old=wakeReco;wakeReco=null;if(old){old.onend=null;old.onresult=null;old.onerror=null;try{old.abort()}catch{}}}
+function scheduleWake(){clearTimeout(wakeTimer);if(wakeOn)wakeTimer=setTimeout(startWake,700)}
 function beep(){
  try{const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return;const ctx=new AC();ctx.resume();const o=ctx.createOscillator(),g=ctx.createGain();o.frequency.value=880;g.gain.value=0.07;o.connect(g);g.connect(ctx.destination);o.start();o.stop(ctx.currentTime+0.15)}catch{}
 }
@@ -428,14 +430,15 @@ function afterSpeak(){
  if(wakeOn){startWake();return}
  if(el('voice')?.checked)startListening(true);
 }
-function wakeUI(){el('wakeBtn').textContent=wakeOn?'Hey Friday: ON':'Hey Friday: OFF';el('wakeBtn').style.fontWeight=wakeOn?'700':''}
+function wakeUI(){el('wakeBtn').textContent=wakeOn?'Hey Friday ? On':'Hey Friday';el('wakeBtn').setAttribute('aria-pressed',String(wakeOn))}
 function stopWake(restart=false){
  wakeOn=false;wakeUI();
  if(wakeTimer){clearTimeout(wakeTimer);wakeTimer=null}
- if(wakeReco){try{wakeReco.abort()}catch{}wakeReco=null}
+ detachWake();
 }
 function startWake(){
  if(!wakeOn||wakeReco)return;
+ if(listening||busy||googleAudios.some(a=>!a.paused)){scheduleWake();return}
  if(window.speechSynthesis?.speaking){wakeTimer=setTimeout(startWake,500);return}
  const Speech=window.SpeechRecognition||window.webkitSpeechRecognition;
  if(!Speech){el('hint').textContent='Hey Friday-ku intha browser-la voice recognition illa. Chrome desktop/Android use pannunga.';stopWake();return}
@@ -446,11 +449,13 @@ function startWake(){
   wakeReco.onresult=e=>{
    let heard='';
    for(let i=e.resultIndex;i<e.results.length;i++)heard+=e.results[i][0].transcript+' ';
-   if(/hey\s*friday|hi\s*friday|ok\s*friday|friday|ஹே\s*பிரைடே|ஹாய்\s*பிரைடே|பிரைடே/i.test(heard)){
-    try{wakeReco.abort()}catch{}wakeReco=null;
-    beep();
-    el('hint').textContent='Hey Friday kettuchen Sir, sollunga...';
-    setTimeout(()=>startListening(true),250);
+   const match=heard.match(/(?:hey|hi|ok|okay)?\s*friday\b|\u0baa\u0bbf\u0bb0\u0bc8\u0b9f\u0bc7/i);
+   if(match&&e.results[e.results.length-1].isFinal){
+    const command=heard.slice(match.index+match[0].length).replace(/^[\s,.:!?]+/,'').trim();
+    detachWake();beep();
+    el('notice').textContent='Friday heard you. Listening?';
+    if(command){box.value=command;el('compose').requestSubmit()}
+    else setTimeout(()=>{if(wakeOn)startListening(true)},300);
    }
   };
   wakeReco.onerror=e=>{
@@ -458,15 +463,15 @@ function startWake(){
   };
   wakeReco.onend=()=>{
    wakeReco=null;
-   if(wakeOn&&!listening){wakeTimer=setTimeout(startWake,350)}
+   scheduleWake()
   };
+  wakeReco.onstart=()=>{el('notice').textContent='Listening for ?Hey Friday?. Keep this tab open.'};
   wakeReco.start();
   el('hint').textContent='Hey Friday mode ON Sir. "Hey Friday" sollunga, illana type pannunga.';
- }catch{wakeReco=null}
+ }catch{wakeReco=null;scheduleWake()}
 }
 el('wakeBtn').onclick=()=>{
  if(wakeOn){stopWake();el('hint').textContent='Hey Friday OFF. Type pannunga illa Mic tap pannunga.';return}
- wakeOn=true;wakeUI();
- if(listening){try{reco.stop()}catch{}}
- startWake();
+ stopVoice();wakeOn=true;wakeUI();
+ if(listening){try{reco.stop()}catch{}scheduleWake()}else startWake();
 };

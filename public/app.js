@@ -28,11 +28,16 @@ function stopVoice(){voiceSeq++;for(const a of googleAudios){try{a.pause()}catch
 if(window.speechSynthesis)speechSynthesis.onvoiceschanged=()=>speechSynthesis.getVoices();
 function pickFemaleVoice(lang){
  const vs=window.speechSynthesis?.getVoices()||[];if(!vs.length)return null;
- const fem=v=>/female|zira|neerja|payal|heera|ananya|kalpana|swara|veena|aria|samantha|karen|priya|aditi/i.test(v.name);
  const norm=v=>(v.lang||'').toLowerCase().replace('_','-');
- const exact=vs.filter(v=>norm(v)===lang),starts=vs.filter(v=>norm(v).startsWith(lang.split('-')[0])),indian=vs.filter(v=>norm(v).startsWith('en-in'));
- for(const pool of [exact,starts,indian,vs]){const f=pool.find(fem);if(f)return f}
- return exact[0]||starts[0]||indian[0]||vs[0]||null;
+ const score=v=>{
+  let s=0;const n=norm(v),name=v.name||'';
+  if(n===lang)s+=50;else if(n.startsWith(lang.split('-')[0]))s+=30;else if(n.startsWith('en-in'))s+=18;
+  if(/female|zira|neerja|payal|heera|ananya|kalpana|swara|veena|aria|samantha|karen|priya|aditi/i.test(name))s+=20;
+  if(/google/i.test(name))s+=16;else if(/natural|online|neural/i.test(name))s+=12;
+  if(/david|male|daniel|alex/i.test(name)&&!/female/i.test(name))s-=25;
+  return s;
+ };
+ return [...vs].sort((a,b)=>score(b)-score(a))[0]||null;
 }
 const TA_WORDS={sir:'சார்',friday:'பிரைடே',online:'ஆன்லைன்',hi:'ஹாய்',hello:'ஹலோ',ok:'ஓகே',weather:'வெதர்',check:'செக்',wait:'வெயிட்',light:'லைட்',water:'வாட்டர்',phone:'போன்',laptop:'லேப்டாப்',computer:'கம்ப்யூட்டர்',tomorrow:'டுமாரோ',today:'டுடே',music:'மியூசிக்',video:'வீடியோ',super:'சூப்பர்',superb:'சூப்பர்',sollunga:'சொல்லுங்க',sollu:'சொல்லு',epdi:'எப்படி',eppdi:'எப்படி',iruku:'இருக்கு',irukku:'இருக்கு',enna:'என்ன',panna:'பண்ண',vendam:'வேண்டாம்',vanakkam:'வணக்கம்',nandri:'நன்றி',puriyala:'புரியல',konjam:'கொஞ்சம்',romba:'ரொம்ப',semma:'செம்ம',aama:'ஆமா',ama:'ஆமா',illa:'இல்ல',illai:'இல்லை',eppa:'எப்ப',enga:'எங்க',yaar:'யார்',edhu:'எது',adhuku:'அதுக்கு',idhuku:'இதுக்கு',enaku:'எனக்கு',unakku:'உனக்கு',epdi:'எப்படி',eppadi:'எப்படி',eppo:'எப்போ',inge:'இங்கே',anga:'அங்கே',sari:'சரி',seri:'சரி',paaru:'பாரு',kelu:'கேளு',vaanga:'வாங்க',po:'போ',vaa:'வா'};
 function romanToTamil(w){
@@ -50,13 +55,14 @@ function romanToTamil(w){
 }
 function tanglishToTamil(text){return text.replace(/[A-Za-z]+/g,w=>{const lw=w.toLowerCase();return TA_WORDS[lw]||romanToTamil(lw)})}
 async function speakGoogle(text,tl,seq){
- const chunks=text.match(/[^.!?\n]{1,180}(?:[.!?\n]+|$)/g)||[text.slice(0,180)];
- for(const chunk of chunks){
-  if(seq!==voiceSeq||!chunk.trim())return;
-  await new Promise(done=>{
-   const a=new Audio('https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl='+tl+'&q='+encodeURIComponent(chunk.trim()));
-   googleAudios=[a];a.onended=done;a.onerror=done;a.play().catch(done);
-  });
+ const chunks=(text.match(/[^.!?\n]{1,190}(?:[.!?\n]+|$)/g)||[text.slice(0,190)]).filter(c=>c.trim());
+ const mk=q=>{const a=new Audio('https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl='+tl+'&q='+encodeURIComponent(q.trim()));a.playbackRate=1.18;a.preload='auto';return a};
+ let next=chunks.length?mk(chunks[0]):null;
+ for(let idx=0;idx<chunks.length;idx++){
+  if(seq!==voiceSeq||!next)return;
+  const a=next;next=idx+1<chunks.length?mk(chunks[idx+1]):null;
+  googleAudios=[a];if(next)googleAudios.push(next);
+  await new Promise(done=>{a.onended=done;a.onerror=done;a.play().catch(done)});
  }
  if(seq===voiceSeq)googleAudios=[];
 }
@@ -73,13 +79,13 @@ function speakText(text,force=false,onDone){
   if(wantTamil){
    const v=pickFemaleVoice('ta-in');
    const norm=v?(v.lang||'').toLowerCase().replace('_','-'):'';
-   if(v&&norm.startsWith('ta')&&window.speechSynthesis){const u=new SpeechSynthesisUtterance(spoken);u.voice=v;u.lang=v.lang;u.rate=1;let called=false;const fin=()=>{if(!called){called=true;onDone?.()}};u.onend=fin;u.onerror=fin;speechSynthesis.speak(u)}
+   if(v&&norm.startsWith('ta')&&window.speechSynthesis){const u=new SpeechSynthesisUtterance(spoken);u.voice=v;u.lang=v.lang;u.rate=1.1;u.pitch=1.05;let called=false;const fin=()=>{if(!called){called=true;onDone?.()}};u.onend=fin;u.onerror=fin;speechSynthesis.speak(u)}
    else speakGoogle(spoken,'ta',seq).then(()=>onDone?.());
    return;
   }
   if(window.speechSynthesis){
    const v=pickFemaleVoice('en-in')||pickFemaleVoice('en');
-   const u=new SpeechSynthesisUtterance(spoken);if(v)u.voice=v;u.lang=v?v.lang:'en-IN';u.rate=1;let called=false;const fin=()=>{if(!called){called=true;onDone?.()}};u.onend=fin;u.onerror=fin;speechSynthesis.speak(u);
+   const u=new SpeechSynthesisUtterance(spoken);if(v)u.voice=v;u.lang=v?v.lang:'en-IN';u.rate=1.1;u.pitch=1.05;let called=false;const fin=()=>{if(!called){called=true;onDone?.()}};u.onend=fin;u.onerror=fin;speechSynthesis.speak(u);
   }
  }catch{onDone?.()}
 }

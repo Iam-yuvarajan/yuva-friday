@@ -60,7 +60,7 @@ async function speakGoogle(text,tl,seq){
  }
  if(seq===voiceSeq)googleAudios=[];
 }
-function speakText(text,force=false){
+function speakText(text,force=false,onDone){
  if(!force&&!el('voice')?.checked)return;
  const clean=String(text).replace(/[*_`#>]/g,'').replace(/https?:\/\/\S+/g,'link').replace(/\s+/g,' ').trim().slice(0,500);
  if(!clean)return;
@@ -73,21 +73,21 @@ function speakText(text,force=false){
   if(wantTamil){
    const v=pickFemaleVoice('ta-in');
    const norm=v?(v.lang||'').toLowerCase().replace('_','-'):'';
-   if(v&&norm.startsWith('ta')&&window.speechSynthesis){const u=new SpeechSynthesisUtterance(spoken);u.voice=v;u.lang=v.lang;u.rate=1;speechSynthesis.speak(u)}
-   else speakGoogle(spoken,'ta',seq);
+   if(v&&norm.startsWith('ta')&&window.speechSynthesis){const u=new SpeechSynthesisUtterance(spoken);u.voice=v;u.lang=v.lang;u.rate=1;let called=false;const fin=()=>{if(!called){called=true;onDone?.()}};u.onend=fin;u.onerror=fin;speechSynthesis.speak(u)}
+   else speakGoogle(spoken,'ta',seq).then(()=>onDone?.());
    return;
   }
   if(window.speechSynthesis){
    const v=pickFemaleVoice('en-in')||pickFemaleVoice('en');
-   const u=new SpeechSynthesisUtterance(spoken);if(v)u.voice=v;u.lang=v?v.lang:'en-IN';u.rate=1;speechSynthesis.speak(u);
+   const u=new SpeechSynthesisUtterance(spoken);if(v)u.voice=v;u.lang=v?v.lang:'en-IN';u.rate=1;let called=false;const fin=()=>{if(!called){called=true;onDone?.()}};u.onend=fin;u.onerror=fin;speechSynthesis.speak(u);
   }
- }catch{}
+ }catch{onDone?.()}
 }
 let greeted=false;
 function greetCreator(){
  if(greeted||role!=='creator')return;greeted=true;
  const g='Hi Sir, Friday online. Sollunga Sir, enna panna vendum?';
- say(g);speakText('ஹாய் சார், பிரைடே ஆன்லைன். சொல்லுங்க சார், என்ன செய்ய வேண்டும்?');
+ say(g);speakText('ஹாய் சார், பிரைடே ஆன்லைன். சொல்லுங்க சார், என்ன செய்ய வேண்டும்?',false,()=>{if(el('voice')?.checked)startListening()});
  el('status').textContent='FRIDAY · CREATOR';el('hint').textContent='Welcome back, Sir. Ask anything.';
 }
 async function api(body,onToken){
@@ -110,7 +110,7 @@ async function api(body,onToken){
  if(!r.headers.get('content-type')?.includes('json'))throw Error('Service unavailable. Please retry.');
  const data=await r.json();if(!r.ok)throw Error(data.reply);return data;
 }
-function clearChat(){turns=[];chat.replaceChildren();el('start').hidden=false;studio.resetFile();box.value='';window.speechSynthesis?.cancel()}
+function clearChat(){turns=[];chat.replaceChildren();el('start').hidden=false;studio.resetFile();box.value='';stopVoice();if(listening){try{reco.stop()}catch{}}}
 let device=false,worker,loaded=false;
 function generate(data){
  return new Promise((resolve,reject)=>{
@@ -194,11 +194,12 @@ setInterval(()=>{
 },1000);
 el('compose').onsubmit=async e=>{
  e.preventDefault();const q=box.value.trim();if(!q||busy||studio.busy)return;
+ if(listening){try{reco.stop()}catch{}}
  busy=true;el('send').disabled=true;box.value='';say(q,true);let pending;
  try{
   const payload=studio.payload();
   const text=local(q);
-  if(text){say(text);speakText(text);return}
+  if(text){say(text);speakText(text,false,()=>{if(el('voice')?.checked)startListening()});return}
 
   if(device&&!loaded){el('start').hidden=false;el('hint').textContent='Start device AI above, then send your message again.';box.value=q;chat.lastChild?.remove();el('start').scrollIntoView();return}
   pending=say('Thinking…');
@@ -206,7 +207,7 @@ el('compose').onsubmit=async e=>{
   const args={...payload,question:q,turns:isolated?[]:turns.slice(-12),notes:isolated||role==='guest'?'':store.notes.join('\n').slice(-2000)};
   const data=device?await generate(args):await api(args,txt=>{if(pending)pending.textContent=txt});
   if(!privateMode())turns.push({role:'user',content:q},{role:'assistant',content:data.reply});
-  say(data.reply);speakText(data.reply);studio.resetFile();
+  say(data.reply);speakText(data.reply,false,()=>{if(el('voice')?.checked)startListening()});studio.resetFile();
  }catch(err){say(err.message);box.value=q}finally{pending?.remove();busy=false;el('send').disabled=false}
 };
 box.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();el('compose').requestSubmit()}};
@@ -214,11 +215,31 @@ for(const btn of document.querySelectorAll('[data-q]'))btn.onclick=()=>{box.valu
 el('new').onclick=()=>{if(!busy)clearChat()};
 el('private').onchange=()=>{if(busy){el('private').checked=!privateMode();return}clearChat();document.querySelector('.suggest').hidden=privateMode();el('notice').textContent=privateMode()?'Single requests only. Notes and history excluded. Device mode runs locally.':'Keep this tab open for reminders.'};
 el('print').onclick=()=>window.print();
-el('mic').onclick=()=>{
+let reco=null,listening=false,userTyped=false;
+box.addEventListener('input',()=>{if(listening)userTyped=true});
+function startListening(){
  const Speech=window.SpeechRecognition||window.webkitSpeechRecognition;
- if(!Speech)return say('Voice input is unavailable in this browser.');
- const mic=new Speech();mic.lang=el('language').value==='Tamil'?'ta-IN':'en-IN';
- mic.onresult=e=>{box.value=e.results[0][0].transcript;box.focus()};
- mic.onerror=()=>say('Check microphone access and try again.');
- mic.onend=()=>el('mic').textContent='Mic';mic.start();el('mic').textContent='Listening…';
-};
+ if(!Speech){el('hint').textContent='Voice input is unavailable in this browser. Type pannunga Sir.';return}
+ if(listening){try{reco.stop()}catch{}return}
+ try{
+  reco=new Speech();
+  reco.lang=(el('language').value==='Tamil'||el('language').value==='Tanglish')?'ta-IN':'en-IN';
+  reco.interimResults=false;reco.maxAlternatives=1;
+  userTyped=false;
+  reco.onresult=e=>{
+   const txt=e.results[0][0].transcript;
+   if(userTyped&&box.value.trim())return;
+   box.value=txt;box.focus();
+   el('hint').textContent='Kettaen Sir. Send pannunga, illana type panni edit pannunga.';
+  };
+  reco.onerror=e=>{
+   listening=false;el('mic').textContent='Mic';
+   if(e.error==='not-allowed'||e.error==='service-not-allowed')el('hint').textContent='Mic permission vendum Sir — Mic button tap panni allow pannunga, illana type pannunga.';
+  };
+  reco.onend=()=>{listening=false;el('mic').textContent='Mic'};
+  listening=true;el('mic').textContent='Listening…';
+  el('hint').textContent='Kekuren Sir... pesunga, illana type pannunga. Mic tap panna off aagum.';
+  reco.start();
+ }catch{listening=false;el('mic').textContent='Mic'}
+}
+el('mic').onclick=()=>startListening();

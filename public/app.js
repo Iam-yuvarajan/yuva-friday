@@ -25,6 +25,7 @@ try{const vs=localStorage.getItem('friday.voice');if(vs!==null)el('voice').check
 el('voice').onchange=e=>{try{localStorage.setItem('friday.voice',String(e.target.checked))}catch{}if(!e.target.checked)stopVoice()};
 let voiceSeq=0,googleAudios=[];
 function stopVoice(){voiceSeq++;for(const a of googleAudios){try{a.pause()}catch{}}googleAudios=[];window.speechSynthesis?.cancel()}
+function recoLang(){return el('language')?.value==='English'?'en-IN':'ta-IN'}
 if(window.speechSynthesis)speechSynthesis.onvoiceschanged=()=>speechSynthesis.getVoices();
 function pickFemaleVoice(lang){
  const vs=window.speechSynthesis?.getVoices()||[];if(!vs.length)return null;
@@ -230,7 +231,7 @@ function startListening(autoSend=false){
  if(wakeReco){try{wakeReco.abort()}catch{}wakeReco=null}
  try{
   reco=new Speech();
-  reco.lang=(el('language').value==='Tamil'||el('language').value==='Tanglish')?'ta-IN':'en-IN';
+  reco.lang=recoLang();
   reco.interimResults=false;reco.maxAlternatives=1;
   userTyped=false;
   reco.onresult=e=>{
@@ -272,7 +273,7 @@ function startWake(){
  if(!Speech){el('hint').textContent='Hey Friday-ku intha browser-la voice recognition illa. Chrome desktop/Android use pannunga.';stopWake();return}
  try{
   wakeReco=new Speech();
-  wakeReco.lang=(el('language').value==='Tamil'||el('language').value==='Tanglish')?'ta-IN':'en-IN';
+  wakeReco.lang='en-IN'; // wake phrase English la dhaan ketkum, command mic dhaan Tamil-first
   wakeReco.interimResults=true;wakeReco.continuous=true;wakeReco.maxAlternatives=1;
   wakeReco.onresult=e=>{
    let heard='';

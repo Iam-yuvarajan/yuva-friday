@@ -14,18 +14,21 @@ for(let n=0;n<95;n++){
 }
 let role='guest', turns=[], store, busy=false;
 const privateMode=()=>el('private').checked;
-const empty=()=>({tasks:[],notes:[],alarms:[]});
+const empty=()=>({tasks:[],notes:[],alarms:[],activity:[]});
 function load(){
  store=empty();
- if(role==='creator')try{store=JSON.parse(localStorage.getItem('friday.local'))||empty()}catch{}
- el('notice').textContent=role==='creator'?'Tasks and notes saved on this browser. Keep the tab open for reminders.':'Session only. Keep this tab open for reminders.';
+ if(role==='creator')try{
+  const saved=JSON.parse(localStorage.getItem('friday.local'))||{};
+  store={tasks:Array.isArray(saved.tasks)?saved.tasks:[],notes:Array.isArray(saved.notes)?saved.notes:[],alarms:Array.isArray(saved.alarms)?saved.alarms:[],activity:Array.isArray(saved.activity)?saved.activity:[]};
+ }catch{}
+ el('notice').textContent=role==='creator'?'Tasks, notes and recent activity stay on this browser. Reminders need an open tab.':'Session only. Keep this tab open for reminders.';
 }
 function save(){if(role==='creator')localStorage.setItem('friday.local',JSON.stringify(store))}
 try{const vs=localStorage.getItem('friday.voice');if(vs!==null)el('voice').checked=vs==='true'}catch{}
 el('voice').onchange=e=>{try{localStorage.setItem('friday.voice',String(e.target.checked))}catch{}if(!e.target.checked)stopVoice()};
 let voiceSeq=0,googleAudios=[];
 function stopVoice(){voiceSeq++;for(const a of googleAudios){try{a.pause()}catch{}}googleAudios=[];window.speechSynthesis?.cancel()}
-try{const ml=localStorage.getItem('friday.micLang');if(ml)el('micLang').value=ml}catch{}
+try{const ml=localStorage.getItem('friday.micLang');if(ml==='ta'||ml==='en')el('micLang').value=ml}catch{}
 el('micLang').onchange=e=>{try{localStorage.setItem('friday.micLang',e.target.value)}catch{}};
 function recoLang(){const v=el('micLang')?.value||'auto';return v==='ta'?'ta-IN':'en-IN'}
 if(window.speechSynthesis)speechSynthesis.onvoiceschanged=()=>speechSynthesis.getVoices();
@@ -83,13 +86,13 @@ function speakText(text,force=false,onDone,forceEnglish=false){
   if(wantTamil){
    const v=pickFemaleVoice('ta-in');
    const norm=v?(v.lang||'').toLowerCase().replace('_','-'):'';
-   if(v&&norm.startsWith('ta')&&window.speechSynthesis){const u=new SpeechSynthesisUtterance(spoken);u.voice=v;u.lang=v.lang;u.rate=1;u.pitch=1;let called=false;const fin=()=>{if(!called){called=true;onDone?.()}};u.onend=fin;u.onerror=fin;speechSynthesis.speak(u)}
+   if(v&&norm.startsWith('ta')&&window.speechSynthesis){const u=new SpeechSynthesisUtterance(spoken);u.voice=v;u.lang=v.lang;u.rate=0.98;u.pitch=1.02;let called=false;const fin=()=>{if(!called){called=true;onDone?.()}};u.onend=fin;u.onerror=fin;speechSynthesis.speak(u)}
    else speakGoogle(spoken,'ta',seq).then(()=>onDone?.());
    return;
   }
   if(window.speechSynthesis){
-   const v=pickFemaleVoice('en-IE')||pickFemaleVoice('en-GB')||pickFemaleVoice('en-in')||pickFemaleVoice('en');
-   const u=new SpeechSynthesisUtterance(spoken);if(v)u.voice=v;u.lang=v?v.lang:'en-GB';u.rate=0.98;u.pitch=0.98;let called=false;const fin=()=>{if(!called){called=true;onDone?.()}};u.onend=fin;u.onerror=fin;speechSynthesis.speak(u);
+   const v=pickFemaleVoice('en-IN')||pickFemaleVoice('en-GB')||pickFemaleVoice('en-IE')||pickFemaleVoice('en');
+   const u=new SpeechSynthesisUtterance(spoken);if(v)u.voice=v;u.lang=v?v.lang:'en-IN';u.rate=0.98;u.pitch=1.02;let called=false;const fin=()=>{if(!called){called=true;onDone?.()}};u.onend=fin;u.onerror=fin;speechSynthesis.speak(u);
   }
  }catch{onDone?.()}
 }
@@ -168,7 +171,23 @@ el('signin').onsubmit=async e=>{
 };
 function say(text,user=false){
  el('start').hidden=!(device&&!loaded);
- const row=document.createElement('article');row.textContent=text;
+ const row=document.createElement('article');
+ if(user)row.textContent=text;
+ else{
+  const links=/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)|(https?:\/\/[^\s<>"')\]]+)/g;
+  let last=0,match;
+  while((match=links.exec(text))){
+   row.append(document.createTextNode(text.slice(last,match.index)));
+   const href=match[2]||match[3],label=match[1]||href;
+   try{
+    const url=new URL(href);
+    if(url.protocol!=='http:'&&url.protocol!=='https:')throw Error('Unsupported link protocol');
+    const anchor=document.createElement('a');anchor.href=url.href;anchor.textContent=label;anchor.target='_blank';anchor.rel='noopener noreferrer';row.append(anchor);
+   }catch{row.append(document.createTextNode(match[0]))}
+   last=links.lastIndex;
+  }
+  row.append(document.createTextNode(text.slice(last)));
+ }
  if(user)row.className='user';
  else{
   const actions=document.createElement('div');
@@ -180,12 +199,59 @@ function say(text,user=false){
  chat.append(row);row.scrollIntoView({block:'end'});return row;
 }
 function list(a){return a.map((v,i)=>(i+1)+'. '+v).join('\n')||'Nothing saved yet.'}
+const personalQueryPattern=/what do you know about me|how(?:'s| is) everything going|what should i do today|what are my pending tasks|pending tasks|my tasks|what was i working on yesterday|what have i been working on|anything important|my goals|my reminders|good morning(?: friday)?|daily briefing|என்னைப் பற்றி|என்னுடைய பணிகள்|நிலுவையில் உள்ள பணிகள்|நேற்று என்ன வேலை/i;
+const weatherQuestionPattern=/\b(?:weather|forecast|rain|raining|temperature|temp|humidity|wind)\b|வானிலை|மழை|வெப்பநிலை|காற்று/i;
+const currentPlacePattern=/\b(?:here|my location|current location|where i am)\b|இங்கே|இங்க|என் இடம்|என் இருப்பிடம்|inga/i;
+const deviceQuestionPattern=/\b(?:my pc|my computer|this computer|this pc|my device|device specs|system specs|computer specs|browser info|device info|how much ram|processor)\b/i;
+function currentCoordinates(){
+ if(!navigator.geolocation)return Promise.resolve(null);
+ return new Promise(resolve=>navigator.geolocation.getCurrentPosition(
+  position=>resolve({latitude:position.coords.latitude,longitude:position.coords.longitude}),
+  ()=>resolve(null),
+  {enableHighAccuracy:false,maximumAge:300000,timeout:6000}
+ ));
+}
+function deviceInfoFor(q){
+ if(privateMode()||!deviceQuestionPattern.test(q))return null;
+ const info=navigator.userAgentData;
+ return {platform:info?.platform||navigator.platform||'',logicalProcessors:navigator.hardwareConcurrency||null,memoryGiB:navigator.deviceMemory||null};
+}
+function indiaDay(timestamp){
+ const parts=new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date(timestamp));
+ const values=Object.fromEntries(parts.filter(part=>part.type!=='literal').map(part=>[part.type,part.value]));
+ return values.year+'-'+values.month+'-'+values.day;
+}
+function previousIndiaDay(timestamp){
+ const [year,month,day]=indiaDay(timestamp).split('-').map(Number);
+ return new Date(Date.UTC(year,month-1,day-1)).toISOString().slice(0,10);
+}
+function personalContextFor(q){
+ if(role!=='creator'||privateMode()||!personalQueryPattern.test(q))return '';
+ const now=Date.now(),yesterday=previousIndiaDay(now),askingYesterday=/yesterday|நேற்று/i.test(q);
+ const activity=(Array.isArray(store.activity)?store.activity:[]).filter(item=>item&&Number.isSafeInteger(item.at)&&item.at<=now&&now-item.at<30*86400000&&typeof item.question==='string'&&typeof item.answer==='string'&&(!askingYesterday||indiaDay(item.at)===yesterday)).slice(askingYesterday?-20:-8);
+ return {
+  savedNotes:(Array.isArray(store.notes)?store.notes:[]).filter(v=>typeof v==='string').slice(-30),
+  pendingTasks:(Array.isArray(store.tasks)?store.tasks:[]).filter(v=>typeof v==='string').slice(-50),
+  reminders:(Array.isArray(store.alarms)?store.alarms:[]).filter(a=>a&&Number.isSafeInteger(a.at)&&Math.abs(a.at)<=8640000000000000&&typeof a.text==='string').slice(-30).map(a=>({at:new Date(a.at).toISOString(),text:a.text})),
+  recentActivity:activity.map(item=>({at:new Date(item.at).toISOString(),question:item.question,answer:item.answer}))
+ };
+}
+function recordActivity(question,answer){
+ if(role!=='creator'||privateMode())return;
+ const now=Date.now(),activity=Array.isArray(store.activity)?store.activity:[];
+ store.activity=activity.filter(item=>item&&Number.isSafeInteger(item.at)&&item.at<=now&&now-item.at<30*86400000).slice(-199);
+ store.activity.push({at:now,question:String(question).slice(0,600),answer:String(answer).slice(0,600)});
+ save();
+}
 function local(q){
  if(/^(time|what time is it\??|date|today)$/i.test(q))return new Date().toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST';
  if(privateMode())return;
+ if(/^(?:forget|clear|delete) (?:my )?(?:recent )?(?:activity|chat history|conversation history)$/i.test(q)){store.activity=[];save();return 'Recent activity cleared.'}
  let m=q.match(/^(?:task |add task |\/task )(.+)/i);
  if(m){store.tasks.push(m[1]);save();return 'Task added.\n'+list(store.tasks)+'\nType “done 1” to complete task 1.'}
  if(/^(show |my |list )?tasks$/i.test(q))return list(store.tasks);
+ if(/^(?:what are )?(?:my )?(?:pending )?tasks\??$/i.test(q))return list(store.tasks);
+ if(/^(?:what are )?(?:my )?(?:upcoming )?reminders\??$/i.test(q))return store.alarms.map((a,i)=>(i+1)+'. '+a.text+' — '+new Date(a.at).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})).join('\n')||'No reminders are saved.';
  m=q.match(/^(done|forget) (\d+)$/i);
  if(m){const a=m[1].toLowerCase()==='done'?store.tasks:store.notes;if(!a[+m[2]-1])return 'Number not found.';const [item]=a.splice(+m[2]-1,1);save();return 'Removed “'+item+'”.'}
  if(isRememberCommand(q)){
@@ -209,14 +275,16 @@ el('compose').onsubmit=async e=>{
  try{
   const payload=studio.payload();
   const text=local(q);
-  if(text){say(text);speakText(text,false,()=>afterSpeak());return}
+  if(text){say(text);recordActivity(q,text);speakText(text,false,()=>afterSpeak());return}
 
   if(device&&!loaded){el('start').hidden=false;el('hint').textContent='Start device AI above, then send your message again.';box.value=q;chat.lastChild?.remove();el('start').scrollIntoView();return}
   pending=say('Thinking…');
-  const isolated=payload.privateMode||payload.web;
-  const args={...payload,question:q,turns:isolated?[]:turns.slice(-12),notes:isolated||role==='guest'?'':store.notes.join('\n').slice(-2000)};
+  const isolated=payload.privateMode||payload.web,personalContext=isolated?'':personalContextFor(q);
+  const args={...payload,question:q,turns:isolated?[]:turns.slice(-12),notes:isolated||role==='guest'||personalContext?'':store.notes.join('\n').slice(-2000),personalContext,deviceInfo:deviceInfoFor(q)};
+  if(role==='creator'&&!payload.privateMode&&weatherQuestionPattern.test(q)&&currentPlacePattern.test(q))args.coordinates=await currentCoordinates();
   const data=device?await generate(args):await api(args,txt=>{if(pending)pending.textContent=txt});
   if(!privateMode())turns.push({role:'user',content:q},{role:'assistant',content:data.reply});
+  recordActivity(q,data.reply);
   say(data.reply);speakText(data.reply,false,()=>afterSpeak());studio.resetFile();
  }catch(err){say(err.message);box.value=q}finally{pending?.remove();busy=false;el('send').disabled=false}
 };
@@ -236,7 +304,7 @@ function startListening(autoSend=false){
   reco=new Speech();
   reco.lang=recoLang();
   reco.interimResults=true;reco.maxAlternatives=1;
-  userTyped=false;
+  userTyped=false;let submitted=false;
   reco.onresult=e=>{
    let txt='',final=false;
    for(let i=0;i<e.results.length;i++){txt+=e.results[i][0].transcript;if(e.results[i].isFinal)final=true}
@@ -244,7 +312,7 @@ function startListening(autoSend=false){
    if(userTyped&&box.value.trim())return;
    box.value=txt;box.focus();
    if(!final){el('hint').textContent='Kekuren Sir... (live)';return}
-   if(autoSend){el('hint').textContent='Kettaen Sir, anuppuren...';setTimeout(()=>{if(!busy&&box.value.trim())el('compose').requestSubmit()},200)}
+   if(autoSend&&!submitted){submitted=true;el('hint').textContent='Kettaen Sir, automatic-a anuppuren...';setTimeout(()=>{if(!busy&&box.value.trim())el('compose').requestSubmit()},200)}
    else el('hint').textContent='Kettaen Sir. Send pannunga, illana type panni edit pannunga.';
   };
   reco.onerror=e=>{
@@ -253,18 +321,18 @@ function startListening(autoSend=false){
   };
   reco.onend=()=>{listening=false;el('mic').textContent='Mic'};
   listening=true;el('mic').textContent='Listening…';
-  el('hint').textContent='Kekuren Sir... pesunga, illana type pannunga. Mic tap panna off aagum.';
+  el('hint').textContent=autoSend?'Kekuren Sir... pesunga; mudichadhum automatic-a anuppuren. Mic tap panna off aagum.':'Kekuren Sir... pesunga, illana type pannunga. Mic tap panna off aagum.';
   reco.start();
  }catch{listening=false;el('mic').textContent='Mic'}
 }
-el('mic').onclick=()=>startListening();
+el('mic').onclick=()=>startListening(true);
 let wakeOn=false,wakeReco=null,wakeTimer=null;
 function beep(){
  try{const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return;const ctx=new AC();ctx.resume();const o=ctx.createOscillator(),g=ctx.createGain();o.frequency.value=880;g.gain.value=0.07;o.connect(g);g.connect(ctx.destination);o.start();o.stop(ctx.currentTime+0.15)}catch{}
 }
 function afterSpeak(){
  if(wakeOn){startWake();return}
- if(el('voice')?.checked)startListening();
+ if(el('voice')?.checked)startListening(true);
 }
 function wakeUI(){el('wakeBtn').textContent=wakeOn?'Hey Friday: ON':'Hey Friday: OFF';el('wakeBtn').style.fontWeight=wakeOn?'700':''}
 function stopWake(restart=false){

@@ -22,7 +22,7 @@ const studio=(()=>{
                 const reader=new FileReader();
                 reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(Error('Image unreadable'));reader.readAsDataURL(f);
             });
-        }else{
+        }else if(/\.pdf$/i.test(f.name)||/\.(txt|md|markdown|csv|tsv|json|html?|xml|log|ya?ml|js|ts|jsx|tsx|py|java|c|h|cpp|css|sql|sh|ini|rtf)$/i.test(f.name)||f.type.startsWith('text/')||f.type==='application/json'){
             let text='';
             if(/\.pdf$/i.test(f.name)){
                 const pdf=await import('/pdf.min.mjs');
@@ -38,6 +38,12 @@ const studio=(()=>{
             if(!text.trim())throw Error('No readable text found. Scans need OCR.');
             result.documentText=text.slice(0,24000);
             if(text.length>24000)note.title='Only first 24,000 characters will be sent';
+        }else if(/\.(docx|xlsx|pptx|doc|xls|ppt)$/i.test(f.name)){
+            throw Error('Office files-ku PDF/text-a export panni attach pannunga. Direct read innum illa.');
+        }else if(f.type.startsWith('audio/')||/\.(mp3|wav|m4a|mp4)$/i.test(f.name)){
+            throw Error('Audio file direct transcribe aagadhu. Mic-la pesunga, illa text attach pannunga.');
+        }else{
+            throw Error('Indha file type read panna mudiyadhu. PDF, text, code, data or image attach pannunga.');
         }
         if(revision!==version)return;
         attachment=result;

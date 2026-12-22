@@ -21,6 +21,27 @@ function load(){
  el('notice').textContent=role==='creator'?'Tasks and notes saved on this browser. Keep the tab open for reminders.':'Session only. Keep this tab open for reminders.';
 }
 function save(){if(role==='creator')localStorage.setItem('friday.local',JSON.stringify(store))}
+try{const vs=localStorage.getItem('friday.voice');if(vs!==null)el('voice').checked=vs==='true'}catch{}
+el('voice').onchange=e=>{try{localStorage.setItem('friday.voice',String(e.target.checked))}catch{}if(!e.target.checked)window.speechSynthesis?.cancel()};
+function speakText(text){
+ if(!el('voice')?.checked||!window.speechSynthesis)return;
+ try{
+  speechSynthesis.cancel();
+  const clean=String(text).replace(/[*_`#>]/g,'').replace(/https?:\/\/\S+/g,'link').replace(/\s+/g,' ').trim().slice(0,500);
+  if(!clean)return;
+  const v=new SpeechSynthesisUtterance(clean);
+  v.lang=el('language').value==='Tamil'||/[\u0B80-\u0BFF]/.test(clean)?'ta-IN':'en-IN';
+  v.rate=el('language').value==='Tanglish'?0.95:1;
+  speechSynthesis.speak(v);
+ }catch{}
+}
+let greeted=false;
+function greetCreator(){
+ if(greeted||role!=='creator')return;greeted=true;
+ const g='Hi Sir, Friday online. Sollunga Sir, enna panna vendum?';
+ say(g);speakText(g);
+ el('status').textContent='FRIDAY · CREATOR';el('hint').textContent='Welcome back, Sir. Ask anything.';
+}
 async function api(body,onToken){
  const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(onToken?{...body,stream:true}:body)});
  if(onToken&&r.headers.get('content-type')?.includes('text/event-stream')){
@@ -69,8 +90,8 @@ function showRole(user,ready,loginEnabled=true){
  el('loadAI').hidden=!device||loaded;
  el('login').hidden=!loginEnabled;
  el('web').parentElement.hidden=user==='guest';
- el('upload').accept=user==='guest'?'.pdf,.txt,.csv,.md':'.pdf,.txt,.csv,.md,.jpg,.jpeg,.webp,.png';
- role=user;clearChat();load();
+ el('upload').accept='.pdf,.txt,.csv,.tsv,.md,.json,.html,.htm,.xml,.log,.yaml,.yml,.js,.ts,.jsx,.tsx,.py,.java,.c,.h,.cpp,.css,.sql,.rtf,.jpg,.jpeg,.png,.webp,.gif,.docx,.xlsx,.pptx,.mp3,.wav,.m4a';
+ role=user;clearChat();load();greetCreator();
  el('login').textContent=user==='guest'?'Sign in':'Sign out';
  el('status').textContent=user==='guest'?(ready?'FRIDAY · AI CHAT':'LOCAL TOOLS'):'FRIDAY · '+role.toUpperCase();
  el('hint').textContent=user!=='guest'?'Ask in English, Tamil or Tanglish.':ready?'Ask in English, Tamil or Tanglish.':'Run Friday locally. Use Wi-Fi for the first download.';
@@ -129,7 +150,7 @@ el('compose').onsubmit=async e=>{
  try{
   const payload=studio.payload();
   const text=local(q);
-  if(text){say(text);return}
+  if(text){say(text);speakText(text);return}
 
   if(device&&!loaded){el('start').hidden=false;el('hint').textContent='Start device AI above, then send your message again.';box.value=q;chat.lastChild?.remove();el('start').scrollIntoView();return}
   pending=say('Thinking…');
@@ -137,7 +158,7 @@ el('compose').onsubmit=async e=>{
   const args={...payload,question:q,turns:isolated?[]:turns.slice(-12),notes:isolated||role==='guest'?'':store.notes.join('\n').slice(-2000)};
   const data=device?await generate(args):await api(args,txt=>{if(pending)pending.textContent=txt});
   if(!privateMode())turns.push({role:'user',content:q},{role:'assistant',content:data.reply});
-  say(data.reply);studio.resetFile();
+  say(data.reply);speakText(data.reply);studio.resetFile();
  }catch(err){say(err.message);box.value=q}finally{pending?.remove();busy=false;el('send').disabled=false}
 };
 box.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();el('compose').requestSubmit()}};

@@ -5,9 +5,9 @@
 <button id="loadAI" hidden>Start device AI · ~415 MB</button><div class="suggest"><button data-q="task ">＋ Add task</button><button data-q="remind me in 10 minutes to ">◷ Set reminder</button><button data-q="remember that ">◇ Save note</button><button data-q="show tasks">☷ My tasks</button></div></section>
 <div id="chat" aria-live="polite"></div></main>
 <footer><form id="compose"><div class="row"><textarea rows="2" maxlength="10000" placeholder="Message Friday…" aria-label="Message Friday" id="question"></textarea><button id="send" aria-label="Send">↑</button></div>
-<div class="bar"><label>＋ File<input hidden id="upload" type="file" accept=".txt,.pdf,.csv,.md,.jpg,.jpeg,.png,.webp"></label>
+<div class="bar"><label>＋ File<input hidden id="upload" type="file" accept=".pdf,.txt,.csv,.tsv,.md,.json,.html,.htm,.xml,.log,.yaml,.yml,.js,.ts,.jsx,.tsx,.py,.java,.c,.h,.cpp,.css,.sql,.rtf,.jpg,.jpeg,.png,.webp,.gif,.docx,.xlsx,.pptx,.mp3,.wav,.m4a"></label>
 <select id="language" aria-label="Reply language"><option>Auto</option><option>Tamil</option><option>Tanglish</option><option>English</option></select>
-<label><input type="checkbox" id="web">Web</label><label><input type="checkbox" id="private">Private</label>
+<label><input type="checkbox" id="web">Web</label><label><input type="checkbox" id="private">Private</label><label><input type="checkbox" id="voice" checked>Voice</label>
 <button type="button" id="mic">Mic</button><button type="button" id="print">PDF</button></div>
 <button type="button" id="fileNote" hidden></button></form><div id="notice">Notes and tasks stay in this browser. Reminders require an open tab.</div></footer>
 <dialog><form id="signin"><h2>Sign in to Friday</h2><p>Use your YUVA AI access password.</p><input id="password" type="password" required autocomplete="current-password" placeholder="Access password"><p id="error"></p><button id="cancel" type="button">Cancel</button> <button>Sign in</button></form></dialog>

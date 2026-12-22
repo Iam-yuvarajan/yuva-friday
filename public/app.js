@@ -258,24 +258,28 @@ el('signin').onsubmit=async e=>{
  try{const data=await api({action:'login',password:el('password').value});showRole(data.role,true);modal.close();el('error').textContent=''}
  catch(err){el('error').textContent=err.message}finally{el('password').value=''}
 };
+function renderReply(row,text){
+ row.classList.add('assistant');
+ row.innerHTML=DOMPurify.sanitize(marked.parse(String(text),{gfm:true,breaks:true}),{
+  ALLOWED_TAGS:['p','br','strong','em','del','h1','h2','h3','h4','h5','h6','ul','ol','li','blockquote','pre','code','hr','table','thead','tbody','tr','th','td','a'],
+  ALLOWED_ATTR:['href','title','start','align']
+ });
+ for(const link of row.querySelectorAll('a')){
+  if(!/^https?:/i.test(link.getAttribute('href')||''))link.removeAttribute('href');
+  else {link.target='_blank';link.rel='noopener noreferrer'}
+ }
+ for(const table of row.querySelectorAll('table')){
+  const wrapper=document.createElement('div');wrapper.className='table-scroll';
+  wrapper.tabIndex=0;wrapper.setAttribute('role','region');wrapper.setAttribute('aria-label','Reply table');
+  table.replaceWith(wrapper);wrapper.append(table);
+ }
+}
 function say(text,user=false){
  el('start').hidden=!(device&&!loaded);
  const row=document.createElement('article');
  if(user)row.textContent=text;
  else{
-  const links=/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)|(https?:\/\/[^\s<>"')\]]+)/g;
-  let last=0,match;
-  while((match=links.exec(text))){
-   row.append(document.createTextNode(text.slice(last,match.index)));
-   const href=match[2]||match[3],label=match[1]||href;
-   try{
-    const url=new URL(href);
-    if(url.protocol!=='http:'&&url.protocol!=='https:')throw Error('Unsupported link protocol');
-    const anchor=document.createElement('a');anchor.href=url.href;anchor.textContent=label;anchor.target='_blank';anchor.rel='noopener noreferrer';row.append(anchor);
-   }catch{row.append(document.createTextNode(match[0]))}
-   last=links.lastIndex;
-  }
-  row.append(document.createTextNode(text.slice(last)));
+  renderReply(row,text);
  }
  if(user)row.className='user';
  else{
@@ -371,7 +375,7 @@ el('compose').onsubmit=async e=>{
   const isolated=payload.privateMode||payload.web,personalContext=isolated?'':personalContextFor(q);
   const args={...payload,question:q,turns:isolated?[]:turns.slice(-12),notes:isolated||role==='guest'||personalContext?'':store.notes.join('\n').slice(-2000),personalContext,deviceInfo:deviceInfoFor(q)};
   if(role==='creator'&&!payload.privateMode&&weatherQuestionPattern.test(q)&&currentPlacePattern.test(q))args.coordinates=await currentCoordinates();
-  const data=device?await generate(args):await api(args,txt=>{if(pending)pending.textContent=txt});
+  const data=device?await generate(args):await api(args,txt=>{if(pending)renderReply(pending,txt)});
   if(!privateMode())turns.push({role:'user',content:q},{role:'assistant',content:data.reply});
   recordActivity(q,data.reply);
   say(data.reply);speakText(data.reply,false,()=>afterSpeak());studio.resetFile();

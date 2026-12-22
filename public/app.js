@@ -1,5 +1,5 @@
 'use strict';
-const el=id=>document.getElementById(id), chat=el('chat'), box=el('question');
+const el=id=>document.getElementById(id), chat=el('chat'), box=el('question'), modal=document.querySelector('dialog');
 const ctx=document.querySelector('canvas').getContext('2d');
 ctx.translate(300,170);
 ctx.globalCompositeOperation='lighter';
@@ -12,18 +12,18 @@ for(let n=0;n<95;n++){
  }
  ctx.strokeStyle='hsla('+(182+100*t)+',95%,70%,.48)';ctx.lineWidth=1.15;ctx.stroke();
 }
-let turns=[], store, busy=false;
+let role='guest', turns=[], store, busy=false;
 const privateMode=()=>el('private').checked;
 const empty=()=>({tasks:[],notes:[],alarms:[],activity:[]});
 function load(){
  store=empty();
- try{
+ if(role==='creator')try{
   const saved=JSON.parse(localStorage.getItem('friday.local'))||{};
   store={tasks:Array.isArray(saved.tasks)?saved.tasks:[],notes:Array.isArray(saved.notes)?saved.notes:[],alarms:Array.isArray(saved.alarms)?saved.alarms:[],activity:Array.isArray(saved.activity)?saved.activity:[]};
  }catch{}
- el('notice').textContent='Tasks, notes and recent activity stay on this browser. Reminders need an open tab.';
+ el('notice').textContent=role==='creator'?'Tasks, notes and recent activity stay on this browser. Reminders need an open tab.':'Session only. Keep this tab open for reminders.';
 }
-function save(){localStorage.setItem('friday.local',JSON.stringify(store))}
+function save(){if(role==='creator')localStorage.setItem('friday.local',JSON.stringify(store))}
 try{const vs=localStorage.getItem('friday.voice');if(vs!==null)el('voice').checked=vs==='true'}catch{}
 el('voice').onchange=e=>{try{localStorage.setItem('friday.voice',String(e.target.checked))}catch{}if(!e.target.checked)stopVoice()};
 let voiceSeq=0,googleAudios=[];
@@ -97,11 +97,11 @@ function speakText(text,force=false,onDone,forceEnglish=false){
  }catch{onDone?.()}
 }
 let greeted=false;
-function greetPersonalAI(){
- if(greeted)return;greeted=true;
+function greetCreator(){
+ if(greeted||role!=='creator')return;greeted=true;
  const g='Hello Sir, Friday is online and at your service. How may I assist you?';
  say(g);speakText(g,false,()=>afterSpeak(),true);
- el('status').textContent='FRIDAY · PERSONAL AI';el('hint').textContent='Welcome back, Sir. Ask anything.';
+ el('status').textContent='FRIDAY · CREATOR';el('hint').textContent='Welcome back, Sir. Ask anything.';
 }
 async function api(body,onToken){
  const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(onToken?{...body,stream:true}:body)});
@@ -146,16 +146,29 @@ el('loadAI').onclick=async()=>{
  }catch(e){el('hint').textContent='Could not load model. '+e.message;el('loadAI').textContent='Retry device AI'}
  finally{busy=false;el('loadAI').disabled=false}
 };
-function initialize(ready){
- device=!ready;
+function showRole(user,ready,loginEnabled=true){
+ device=!ready&&user==='guest';
  el('loadAI').hidden=!device||loaded;
+ el('login').hidden=!loginEnabled;
+ el('web').parentElement.hidden=user==='guest';
  el('upload').accept='.pdf,.txt,.csv,.tsv,.md,.json,.html,.htm,.xml,.log,.yaml,.yml,.js,.ts,.jsx,.tsx,.py,.java,.c,.h,.cpp,.css,.sql,.rtf,.jpg,.jpeg,.png,.webp,.gif,.docx,.xlsx,.pptx,.mp3,.wav,.m4a';
- clearChat();load();
- el('status').textContent=ready?'FRIDAY · PERSONAL AI':'LOCAL TOOLS';
- el('hint').textContent=ready?'Ask in English, Tamil or Tanglish.':'Run Friday locally. Use Wi-Fi for the first download.';
- if(ready)greetPersonalAI();
+ role=user;clearChat();load();greetCreator();
+ el('login').textContent=user==='guest'?'Sign in':'Sign out';
+ el('status').textContent=user==='guest'?(ready?'FRIDAY · AI CHAT':'LOCAL TOOLS'):'FRIDAY · '+role.toUpperCase();
+ el('hint').textContent=user!=='guest'?'Ask in English, Tamil or Tanglish.':ready?'Ask in English, Tamil or Tanglish.':'Run Friday locally. Use Wi-Fi for the first download.';
 }
-api({action:'status'}).then(d=>initialize(d.ready)).catch(()=>initialize(false));
+api({action:'status'}).then(d=>showRole(d.role,d.ready,d.loginEnabled)).catch(()=>showRole('guest',false));
+el('login').onclick=async()=>{
+ if(busy)return;
+ if(role==='guest'){modal.showModal();return}
+ try{await api({action:'logout'});location.reload()}catch(e){say(e.message)}
+};
+el('cancel').onclick=()=>modal.close();
+el('signin').onsubmit=async e=>{
+ e.preventDefault();
+ try{const data=await api({action:'login',password:el('password').value});showRole(data.role,true);modal.close();el('error').textContent=''}
+ catch(err){el('error').textContent=err.message}finally{el('password').value=''}
+};
 function say(text,user=false){
  el('start').hidden=!(device&&!loaded);
  const row=document.createElement('article');
@@ -213,7 +226,7 @@ function previousIndiaDay(timestamp){
  return new Date(Date.UTC(year,month-1,day-1)).toISOString().slice(0,10);
 }
 function personalContextFor(q){
- if(privateMode()||!personalQueryPattern.test(q))return '';
+ if(role!=='creator'||privateMode()||!personalQueryPattern.test(q))return '';
  const now=Date.now(),yesterday=previousIndiaDay(now),askingYesterday=/yesterday|நேற்று/i.test(q);
  const activity=(Array.isArray(store.activity)?store.activity:[]).filter(item=>item&&Number.isSafeInteger(item.at)&&item.at<=now&&now-item.at<30*86400000&&typeof item.question==='string'&&typeof item.answer==='string'&&(!askingYesterday||indiaDay(item.at)===yesterday)).slice(askingYesterday?-20:-8);
  return {
@@ -224,7 +237,7 @@ function personalContextFor(q){
  };
 }
 function recordActivity(question,answer){
- if(privateMode())return;
+ if(role!=='creator'||privateMode())return;
  const now=Date.now(),activity=Array.isArray(store.activity)?store.activity:[];
  store.activity=activity.filter(item=>item&&Number.isSafeInteger(item.at)&&item.at<=now&&now-item.at<30*86400000).slice(-199);
  store.activity.push({at:now,question:String(question).slice(0,600),answer:String(answer).slice(0,600)});
@@ -267,8 +280,8 @@ el('compose').onsubmit=async e=>{
   if(device&&!loaded){el('start').hidden=false;el('hint').textContent='Start device AI above, then send your message again.';box.value=q;chat.lastChild?.remove();el('start').scrollIntoView();return}
   pending=say('Thinking…');
   const isolated=payload.privateMode||payload.web,personalContext=isolated?'':personalContextFor(q);
-  const args={...payload,question:q,turns:isolated?[]:turns.slice(-12),notes:isolated||personalContext?'':store.notes.join('\n').slice(-2000),personalContext,deviceInfo:deviceInfoFor(q)};
-  if(!payload.privateMode&&weatherQuestionPattern.test(q)&&currentPlacePattern.test(q))args.coordinates=await currentCoordinates();
+  const args={...payload,question:q,turns:isolated?[]:turns.slice(-12),notes:isolated||role==='guest'||personalContext?'':store.notes.join('\n').slice(-2000),personalContext,deviceInfo:deviceInfoFor(q)};
+  if(role==='creator'&&!payload.privateMode&&weatherQuestionPattern.test(q)&&currentPlacePattern.test(q))args.coordinates=await currentCoordinates();
   const data=device?await generate(args):await api(args,txt=>{if(pending)pending.textContent=txt});
   if(!privateMode())turns.push({role:'user',content:q},{role:'assistant',content:data.reply});
   recordActivity(q,data.reply);

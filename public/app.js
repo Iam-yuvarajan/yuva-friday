@@ -21,8 +21,23 @@ function load(){
  el('notice').textContent=role==='creator'?'Tasks and notes saved on this browser. Keep the tab open for reminders.':'Session only. Keep this tab open for reminders.';
 }
 function save(){if(role==='creator')localStorage.setItem('friday.local',JSON.stringify(store))}
-async function api(body){
- const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+async function api(body,onToken){
+ const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(onToken?{...body,stream:true}:body)});
+ if(onToken&&r.headers.get('content-type')?.includes('text/event-stream')){
+  const reader=r.body.getReader(),decoder=new TextDecoder();let buf='',acc='',err='';
+  for(;;){
+   const {done,value}=await reader.read();if(done)break;
+   buf+=decoder.decode(value,{stream:true});
+   let i;while((i=buf.indexOf('\n'))>=0){
+    const line=buf.slice(0,i).trim();buf=buf.slice(i+1);
+    if(!line.startsWith('data:'))continue;
+    const p=line.slice(5).trim();if(p==='[DONE]')continue;
+    try{const d=JSON.parse(p);if(d.e)err=d.e;else if(d.t){acc+=d.t;onToken(acc)}}catch{}
+   }
+  }
+  if(err)throw Error(err);
+  return {reply:acc||'No response from model.'};
+ }
  if(!r.headers.get('content-type')?.includes('json'))throw Error('Service unavailable. Please retry.');
  const data=await r.json();if(!r.ok)throw Error(data.reply);return data;
 }
@@ -120,7 +135,7 @@ el('compose').onsubmit=async e=>{
   pending=say('Thinking…');
   const isolated=payload.privateMode||payload.web;
   const args={...payload,question:q,turns:isolated?[]:turns.slice(-12),notes:isolated||role==='guest'?'':store.notes.join('\n').slice(-2000)};
-  const data=device?await generate(args):await api(args);
+  const data=device?await generate(args):await api(args,txt=>{if(pending)pending.textContent=txt});
   if(!privateMode())turns.push({role:'user',content:q},{role:'assistant',content:data.reply});
   say(data.reply);studio.resetFile();
  }catch(err){say(err.message);box.value=q}finally{pending?.remove();busy=false;el('send').disabled=false}

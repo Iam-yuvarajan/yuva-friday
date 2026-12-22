@@ -6,3 +6,6 @@ memory.json
 *.log
 public/pdf*.mjs
 public/runtime/
+
+.vercel
+.env*

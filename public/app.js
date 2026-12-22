@@ -93,7 +93,7 @@ let greeted=false;
 function greetCreator(){
  if(greeted||role!=='creator')return;greeted=true;
  const g='Hi Sir, Friday online. Sollunga Sir, enna panna vendum?';
- say(g);speakText('ஹாய் சார், பிரைடே ஆன்லைன். சொல்லுங்க சார், என்ன செய்ய வேண்டும்?',false,()=>{if(el('voice')?.checked)startListening()});
+ say(g);speakText('ஹாய் சார், பிரைடே ஆன்லைன். சொல்லுங்க சார், என்ன செய்ய வேண்டும்?',false,()=>afterSpeak());
  el('status').textContent='FRIDAY · CREATOR';el('hint').textContent='Welcome back, Sir. Ask anything.';
 }
 async function api(body,onToken){
@@ -205,7 +205,7 @@ el('compose').onsubmit=async e=>{
  try{
   const payload=studio.payload();
   const text=local(q);
-  if(text){say(text);speakText(text,false,()=>{if(el('voice')?.checked)startListening()});return}
+  if(text){say(text);speakText(text,false,()=>afterSpeak());return}
 
   if(device&&!loaded){el('start').hidden=false;el('hint').textContent='Start device AI above, then send your message again.';box.value=q;chat.lastChild?.remove();el('start').scrollIntoView();return}
   pending=say('Thinking…');
@@ -213,7 +213,7 @@ el('compose').onsubmit=async e=>{
   const args={...payload,question:q,turns:isolated?[]:turns.slice(-12),notes:isolated||role==='guest'?'':store.notes.join('\n').slice(-2000)};
   const data=device?await generate(args):await api(args,txt=>{if(pending)pending.textContent=txt});
   if(!privateMode())turns.push({role:'user',content:q},{role:'assistant',content:data.reply});
-  say(data.reply);speakText(data.reply,false,()=>{if(el('voice')?.checked)startListening()});studio.resetFile();
+  say(data.reply);speakText(data.reply,false,()=>afterSpeak());studio.resetFile();
  }catch(err){say(err.message);box.value=q}finally{pending?.remove();busy=false;el('send').disabled=false}
 };
 box.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();el('compose').requestSubmit()}};
@@ -223,10 +223,11 @@ el('private').onchange=()=>{if(busy){el('private').checked=!privateMode();return
 el('print').onclick=()=>window.print();
 let reco=null,listening=false,userTyped=false;
 box.addEventListener('input',()=>{if(listening)userTyped=true});
-function startListening(){
+function startListening(autoSend=false){
  const Speech=window.SpeechRecognition||window.webkitSpeechRecognition;
  if(!Speech){el('hint').textContent='Voice input is unavailable in this browser. Type pannunga Sir.';return}
  if(listening){try{reco.stop()}catch{}return}
+ if(wakeReco){try{wakeReco.abort()}catch{}wakeReco=null}
  try{
   reco=new Speech();
   reco.lang=(el('language').value==='Tamil'||el('language').value==='Tanglish')?'ta-IN':'en-IN';
@@ -236,7 +237,8 @@ function startListening(){
    const txt=e.results[0][0].transcript;
    if(userTyped&&box.value.trim())return;
    box.value=txt;box.focus();
-   el('hint').textContent='Kettaen Sir. Send pannunga, illana type panni edit pannunga.';
+   if(autoSend){el('hint').textContent='Kettaen Sir, anuppuren...';setTimeout(()=>{if(!busy&&box.value.trim())el('compose').requestSubmit()},200)}
+   else el('hint').textContent='Kettaen Sir. Send pannunga, illana type panni edit pannunga.';
   };
   reco.onerror=e=>{
    listening=false;el('mic').textContent='Mic';
@@ -249,3 +251,53 @@ function startListening(){
  }catch{listening=false;el('mic').textContent='Mic'}
 }
 el('mic').onclick=()=>startListening();
+let wakeOn=false,wakeReco=null,wakeTimer=null;
+function beep(){
+ try{const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return;const ctx=new AC();ctx.resume();const o=ctx.createOscillator(),g=ctx.createGain();o.frequency.value=880;g.gain.value=0.07;o.connect(g);g.connect(ctx.destination);o.start();o.stop(ctx.currentTime+0.15)}catch{}
+}
+function afterSpeak(){
+ if(wakeOn){startWake();return}
+ if(el('voice')?.checked)startListening();
+}
+function wakeUI(){el('wakeBtn').textContent=wakeOn?'Hey Friday: ON':'Hey Friday: OFF';el('wakeBtn').style.fontWeight=wakeOn?'700':''}
+function stopWake(restart=false){
+ wakeOn=false;wakeUI();
+ if(wakeTimer){clearTimeout(wakeTimer);wakeTimer=null}
+ if(wakeReco){try{wakeReco.abort()}catch{}wakeReco=null}
+}
+function startWake(){
+ if(!wakeOn||wakeReco)return;
+ if(window.speechSynthesis?.speaking){wakeTimer=setTimeout(startWake,500);return}
+ const Speech=window.SpeechRecognition||window.webkitSpeechRecognition;
+ if(!Speech){el('hint').textContent='Hey Friday-ku intha browser-la voice recognition illa. Chrome desktop/Android use pannunga.';stopWake();return}
+ try{
+  wakeReco=new Speech();
+  wakeReco.lang=(el('language').value==='Tamil'||el('language').value==='Tanglish')?'ta-IN':'en-IN';
+  wakeReco.interimResults=true;wakeReco.continuous=true;wakeReco.maxAlternatives=1;
+  wakeReco.onresult=e=>{
+   let heard='';
+   for(let i=e.resultIndex;i<e.results.length;i++)heard+=e.results[i][0].transcript+' ';
+   if(/hey\s*friday|hi\s*friday|ok\s*friday|friday|ஹே\s*பிரைடே|ஹாய்\s*பிரைடே|பிரைடே/i.test(heard)){
+    try{wakeReco.abort()}catch{}wakeReco=null;
+    beep();
+    el('hint').textContent='Hey Friday kettuchen Sir, sollunga...';
+    setTimeout(()=>startListening(true),250);
+   }
+  };
+  wakeReco.onerror=e=>{
+   if(e.error==='not-allowed'||e.error==='service-not-allowed'){el('hint').textContent='Mic permission vendum Sir — Hey Friday button tap panni Allow pannunga.';stopWake()}
+  };
+  wakeReco.onend=()=>{
+   wakeReco=null;
+   if(wakeOn&&!listening){wakeTimer=setTimeout(startWake,350)}
+  };
+  wakeReco.start();
+  el('hint').textContent='Hey Friday mode ON Sir. "Hey Friday" sollunga, illana type pannunga.';
+ }catch{wakeReco=null}
+}
+el('wakeBtn').onclick=()=>{
+ if(wakeOn){stopWake();el('hint').textContent='Hey Friday OFF. Type pannunga illa Mic tap pannunga.';return}
+ wakeOn=true;wakeUI();
+ if(listening){try{reco.stop()}catch{}}
+ startWake();
+};

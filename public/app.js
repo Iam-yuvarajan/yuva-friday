@@ -67,12 +67,12 @@ async function speakGoogle(text,tl,seq){
  }
  if(seq===voiceSeq)googleAudios=[];
 }
-function speakText(text,force=false,onDone){
+function speakText(text,force=false,onDone,forceEnglish=false){
  if(!force&&!el('voice')?.checked)return;
  const clean=String(text).replace(/[*_`#>]/g,'').replace(/https?:\/\/\S+/g,'link').replace(/\s+/g,' ').trim().slice(0,500);
  if(!clean)return;
  const seq=++voiceSeq;window.speechSynthesis?.cancel();for(const a of googleAudios){try{a.pause()}catch{}}googleAudios=[];
- const mode=el('language')?.value||'Auto';
+ const mode=forceEnglish?'English':(el('language')?.value||'Auto');
  const hasTamil=/[\u0B80-\u0BFF]/.test(clean);
  const spoken=mode==='Tanglish'?tanglishToTamil(clean):clean;
  const wantTamil=mode==='Tamil'||mode==='Tanglish'||hasTamil;
@@ -85,7 +85,7 @@ function speakText(text,force=false,onDone){
    return;
   }
   if(window.speechSynthesis){
-   const v=pickFemaleVoice('en-in')||pickFemaleVoice('en');
+   const v=pickFemaleVoice('en-GB')||pickFemaleVoice('en-in')||pickFemaleVoice('en');
    const u=new SpeechSynthesisUtterance(spoken);if(v)u.voice=v;u.lang=v?v.lang:'en-IN';u.rate=1.1;u.pitch=1.05;let called=false;const fin=()=>{if(!called){called=true;onDone?.()}};u.onend=fin;u.onerror=fin;speechSynthesis.speak(u);
   }
  }catch{onDone?.()}
@@ -93,8 +93,8 @@ function speakText(text,force=false,onDone){
 let greeted=false;
 function greetCreator(){
  if(greeted||role!=='creator')return;greeted=true;
- const g='Hi Sir, Friday online. Sollunga Sir, enna panna vendum?';
- say(g);speakText('ஹாய் சார், பிரைடே ஆன்லைன். சொல்லுங்க சார், என்ன செய்ய வேண்டும்?',false,()=>afterSpeak());
+ const g='Hello Sir, Friday is online and at your service. How may I assist you?';
+ say(g);speakText(g,false,()=>afterSpeak(),true);
  el('status').textContent='FRIDAY · CREATOR';el('hint').textContent='Welcome back, Sir. Ask anything.';
 }
 async function api(body,onToken){

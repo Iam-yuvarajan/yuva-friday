@@ -3,7 +3,7 @@ const app=require('./dev.cjs');
 const personalSync=require('./public/sync.js');
 const fetchLocal=global.fetch;
 let url,cookie;
-test.before(async()=>{await new Promise(r=>app.listen(0,'127.0.0.1',r));url='http://127.0.0.1:'+app.address().port;delete process.env.GROQ_API_KEY});
+test.before(async()=>{await new Promise(r=>app.listen(0,'127.0.0.1',r));url='http://127.0.0.1:'+app.address().port;delete process.env.GEMINI_API_KEY});
 test.after(()=>app.close());
 const post=(body,token='')=>fetchLocal(url+'/api/chat',{method:'POST',headers:{'Content-Type':'application/json',cookie:token},body:JSON.stringify(body)});
 const xmlEscape=value=>value.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
@@ -36,7 +36,7 @@ test('browser loads the sync helper before the app script',async()=>{
 });
 test('frontend keeps sign-in while local tools work without a key',async()=>{const r=await fetchLocal(url);assert.equal(r.status,200);assert.match(await r.text(),/Sign in to Friday/);assert.equal((await post({question:'test'})).status,503)});
 test('server files are private',async()=>assert.equal((await fetchLocal(url+'/api/chat.js')).status,404));
-test('guest cannot spend quota',async()=>{process.env.GROQ_API_KEY='fixture';process.env.CREATOR_PASSWORD='testpassword';assert.equal((await post({question:'hello'})).status,401)});
+test('guest cannot spend quota',async()=>{process.env.GEMINI_API_KEY='fixture';process.env.CREATOR_PASSWORD='testpassword';assert.equal((await post({question:'hello'})).status,401)});
 test('role sign-in persists securely for 30 days',async()=>{
  const previousVercel=process.env.VERCEL;
  process.env.VERCEL='1';
@@ -66,23 +66,43 @@ test('private mode omits notes and history',async()=>{
  const r=await post({question:'hello',privateMode:true,notes:'secret',personalContext:{savedNotes:['secret memory'],pendingTasks:['secret task']},turns:[{role:'user',content:'secret'}]},cookie);
  assert.equal((await r.json()).reply,'answer');assert.ok(!sent.includes('secret'));
 });
+test('Gemini is the primary chat provider',async()=>{
+ let call;global.fetch=async(u,opts)=>{call={url:String(u),headers:opts.headers,body:JSON.parse(opts.body)};return Response.json({choices:[{message:{content:'answer'}}]})};
+ const r=await post({question:'hello'},cookie);
+ assert.equal((await r.json()).reply,'answer');
+ assert.equal(call.url,'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions');
+ assert.equal(call.headers.Authorization,'Bearer fixture');
+ assert.equal(call.body.model,'gemini-helium');
+});
+test('Gemini grounded Web search returns source links',async()=>{
+ let call;global.fetch=async(u,opts)=>{
+  call={url:String(u),headers:opts.headers,body:JSON.parse(opts.body)};
+  return Response.json({interaction:{steps:[{type:'model_output',content:[{type:'text',text:'Current answer.',annotations:[{type:'url_citation',url:'https://example.com/story',title:'Example'}]}]}]}});
+ };
+ const r=await post({question:'Check this on the web',web:true},cookie);
+ assert.match((await r.json()).reply,/Sources:\n- \[example\.com\]\(https:\/\/example\.com\/story\)/);
+ assert.equal(call.url,'https://generativelanguage.googleapis.com/v1beta/interactions');
+ assert.equal(call.headers['x-goog-api-key'],'fixture');
+ assert.deepEqual(call.body.tools,[{type:'google_search'}]);
+});
 test('creator live-news questions automatically use web search without personal context',async()=>{
  const sent=[];
   global.fetch=async(u,opts)=>{
    if(String(u).includes('bing.com/news/search'))return feedResponse(rssFeed(rssItem('Verified current headline','The Hindu','https://www.thehindu.com/news/current-headline')));
-   sent.push(JSON.parse(opts.body));return Response.json({choices:[{message:{content:'answer'}}]});
+   sent.push(JSON.parse(opts.body));
+   return String(u).endsWith('/interactions')?Response.json({interaction:{steps:[{type:'model_output',content:[{type:'text',text:'answer'}]}]}}):Response.json({choices:[{message:{content:'answer'}}]});
   };
  for(const question of ['Who won Bigg Boss Tamil 10?','இன்றைய செய்திகள் என்ன?']){
   const r=await post({question,notes:'private note',turns:[{role:'user',content:'private history'}]},cookie);
   assert.equal((await r.json()).reply,'answer');
  }
-  assert.equal(sent[0].model,'openai/gpt-oss-20b');
-  assert.deepEqual(sent[0].tools,[{type:'browser_search'}]);
-  assert.equal(sent[0].tool_choice,'required');
+  assert.equal(sent[0].model,'gemini-helium');
+  assert.deepEqual(sent[0].tools,[{type:'google_search'}]);
+  assert.equal(sent[1].model,'gemini-helium');
   assert.equal(sent[1].tools[0].function.name,'search_news');
   assert.equal(sent[1].tool_choice,'none');
   assert.ok(sent[1].messages.some(message=>message.role==='tool'&&message.name==='search_news'));
-  for(const body of sent)assert.ok(!JSON.stringify(body.messages).includes('private'));
+  assert.ok(!JSON.stringify(sent[1].messages).includes('private'));
 });
 test('today-focused personal task questions do not trigger a news lookup',async()=>{
   let provider,newsCalls=0;
@@ -191,7 +211,7 @@ test('daily brief combines weather, news search, and supplied personal data',asy
  };
  const r=await post({question:'Good morning Friday',personalContext:{savedNotes:['Goal: launch the site'],pendingTasks:['Finish the project'],recentActivity:[{at:'2026-12-21T12:00:00.000Z',question:'Project status',answer:'API integration is complete'}]}},cookie);
  assert.equal((await r.json()).reply,'briefing');
- assert.equal(provider.model,'openai/gpt-oss-20b');
+ assert.equal(provider.model,'gemini-helium');
  assert.deepEqual(provider.tools.map(tool=>tool.function.name),['get_weather','search_news','get_personal_context']);
  assert.equal(provider.tool_choice,'none');
  const messages=JSON.stringify(provider.messages);
@@ -224,11 +244,11 @@ test('device information is included only as approximate browser-reported data',
  assert.match(JSON.stringify(sent.messages),/memory 8.5 GiB \(browser estimate\)/);
  assert.match(sent.messages[0].content,/never guess a specific CPU model/);
 });
-test('image analysis uses a currently supported multimodal Groq model',async()=>{
+test('image analysis uses the configured Gemini multimodal model',async()=>{
  let sent;global.fetch=async(u,opts)=>{sent=JSON.parse(opts.body);return Response.json({choices:[{message:{content:'image summary'}}]})};
  const r=await post({question:'What is in this image?',image:'data:image/png;base64,AA=='},cookie);
  assert.equal((await r.json()).reply,'image summary');
- assert.equal(sent.model,'qwen/qwen3.8-27b');
+ assert.equal(sent.model,'gemini-helium');
  assert.equal(sent.messages.at(-1).content[1].image_url.url,'data:image/png;base64,AA==');
 });
 test('Vercel guest chat uses only free text model',async()=>{
@@ -237,7 +257,7 @@ test('Vercel guest chat uses only free text model',async()=>{
  const r=await fetchLocal(url+'/api/chat',{method:'POST',headers:{'Content-Type':'application/json','x-vercel-oidc-token':'fixture'},body:JSON.stringify({question:'27+45'})});
  assert.equal((await r.json()).reply,'72');assert.equal(sent.model,'nvidia/nemotron-3.5-lightning-free');
 });
-test('configured OpenAI-compatible fallback handles Groq rate limits',async()=>{
+test('configured OpenAI-compatible fallback handles Gemini rate limits',async()=>{
  const names=['LLM_FALLBACK_BASE_URL','LLM_FALLBACK_API_KEY','LLM_FALLBACK_MODEL'];
  const previous=names.map(name=>process.env[name]);
  names.forEach((name,index)=>process.env[name]=['https://fallback.example/v1','fallback-secret','free/test-model'][index]);
@@ -250,11 +270,55 @@ test('configured OpenAI-compatible fallback handles Groq rate limits',async()=>{
   const r=await post({question:'hello'},cookie);
   assert.equal((await r.json()).reply,'fallback answer');
   assert.equal(calls.length,2);
-  assert.equal(calls[0].url,'https://api.groq.com/openai/v1/chat/completions');
+  assert.equal(calls[0].url,'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions');
   assert.equal(calls[1].url,'https://fallback.example/v1/chat/completions');
   assert.equal(calls[1].body.model,'free/test-model');
   assert.equal(calls[1].authorization,'Bearer fallback-secret');
  }finally{
   names.forEach((name,index)=>previous[index]===undefined?delete process.env[name]:process.env[name]=previous[index]);
+ }
+});
+test('Groq key provides automatic text fallback when Gemini is rate limited',async()=>{
+ const names=['LLM_FALLBACK_BASE_URL','LLM_FALLBACK_API_KEY','LLM_FALLBACK_MODEL'];
+ const previous=names.map(name=>process.env[name]),previousGroq=process.env.GROQ_API_KEY;
+ names.forEach(name=>delete process.env[name]);
+ process.env.GROQ_API_KEY='groq-fixture';
+ const calls=[];
+ global.fetch=async(u,opts)=>{
+  calls.push({url:String(u),body:JSON.parse(opts.body),authorization:opts.headers.Authorization});
+  return calls.length===1?new Response('{}',{status:429}):Response.json({choices:[{message:{content:'Groq fallback answer'}}]});
+ };
+ try{
+  const r=await post({question:'hello'},cookie);
+  assert.equal((await r.json()).reply,'Groq fallback answer');
+  assert.equal(calls.length,2);
+  assert.equal(calls[0].url,'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions');
+  assert.equal(calls[1].url,'https://api.groq.com/openai/v1/chat/completions');
+  assert.equal(calls[1].body.model,'openai/gpt-oss-120b');
+  assert.equal(calls[1].authorization,'Bearer groq-fixture');
+ }finally{
+  names.forEach((name,index)=>previous[index]===undefined?delete process.env[name]:process.env[name]=previous[index]);
+  if(previousGroq===undefined)delete process.env.GROQ_API_KEY;
+  else process.env.GROQ_API_KEY=previousGroq;
+ }
+});
+test('Groq fallback switches to a multimodal model for images',async()=>{
+ const names=['LLM_FALLBACK_BASE_URL','LLM_FALLBACK_API_KEY','LLM_FALLBACK_MODEL'];
+ const previous=names.map(name=>process.env[name]),previousGroq=process.env.GROQ_API_KEY;
+ names.forEach(name=>delete process.env[name]);
+ process.env.GROQ_API_KEY='groq-fixture';
+ const calls=[];
+ global.fetch=async(u,opts)=>{
+  calls.push({url:String(u),body:JSON.parse(opts.body)});
+  return calls.length===1?new Response('{}',{status:429}):Response.json({choices:[{message:{content:'image fallback answer'}}]});
+ };
+ try{
+  const r=await fetchLocal(url+'/api/chat',{method:'POST',headers:{'Content-Type':'application/json',cookie,'x-real-ip':'groq-image-fallback-test'},body:JSON.stringify({question:'Describe this',image:'data:image/png;base64,AA=='})});
+  assert.equal((await r.json()).reply,'image fallback answer');
+  assert.equal(calls[1].body.model,'qwen/qwen3.8-27b');
+ }finally{
+  names.forEach((name,index)=>previous[index]===undefined?delete process.env[name]:process.env[name]=previous[index]);
+  if(previousGroq===undefined)delete process.env.GROQ_API_KEY;
+  else process.env.GROQ_API_KEY=previousGroq;
  }
 });

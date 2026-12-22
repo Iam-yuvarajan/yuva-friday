@@ -26,7 +26,7 @@ test('role sign-in persists securely for 30 days',async()=>{
 });
 test('private mode omits notes and history',async()=>{
  let sent;global.fetch=async(u,opts)=>{sent=opts.body;return Response.json({choices:[{message:{content:'answer'}}]})};
- const r=await post({question:'hello',privateMode:true,notes:'secret',turns:[{role:'user',content:'secret'}]},cookie);
+ const r=await post({question:'hello',privateMode:true,notes:'secret',personalContext:{savedNotes:['secret memory'],pendingTasks:['secret task']},turns:[{role:'user',content:'secret'}]},cookie);
  assert.equal((await r.json()).reply,'answer');assert.ok(!sent.includes('secret'));
 });
 test('creator live-news questions automatically use web search without personal context',async()=>{
@@ -73,13 +73,16 @@ test('daily brief combines weather, news search, and supplied personal data',asy
   provider=JSON.parse(opts.body);
   return Response.json({choices:[{message:{content:'briefing'}}]});
  };
- const r=await post({question:'Good morning Friday',personalContext:{pendingTasks:['Finish the project']}},cookie);
+ const r=await post({question:'Good morning Friday',personalContext:{savedNotes:['Goal: launch the site'],pendingTasks:['Finish the project'],recentActivity:[{at:'2026-12-21T12:00:00.000Z',question:'Project status',answer:'API integration is complete'}]}},cookie);
  assert.equal((await r.json()).reply,'briefing');
  assert.equal(provider.model,'openai/gpt-oss-20b');
  assert.deepEqual(provider.tools,[{type:'browser_search'}]);
  assert.equal(provider.tool_choice,'required');
  assert.match(provider.messages.at(-1).content,/Open-Meteo for Hosur/);
+ assert.match(provider.messages.at(-1).content,/Goal: launch the site/);
  assert.match(provider.messages.at(-1).content,/Finish the project/);
+ assert.match(provider.messages.at(-1).content,/API integration is complete/);
+ assert.match(provider.messages[0].content,/never infer them/i);
 });
 test('permitted coordinates override the default weather location',async()=>{
  let params,provider;

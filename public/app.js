@@ -12,18 +12,76 @@ for(let n=0;n<95;n++){
  }
  ctx.strokeStyle='hsla('+(182+100*t)+',95%,70%,.48)';ctx.lineWidth=1.15;ctx.stroke();
 }
-let role='guest', turns=[], store, busy=false;
+let role='guest', turns=[], store, busy=false,syncEnabled=false,syncMeta=null,syncTimer=null,syncRunning=false,syncAgain=false,syncChecking=false;
+const syncMetaKey='friday.sync';
 const privateMode=()=>el('private').checked;
 const empty=()=>({tasks:[],notes:[],alarms:[],activity:[]});
 function load(){
+ syncEnabled=false;syncMeta=null;
+ if(syncTimer)clearTimeout(syncTimer);
  store=empty();
  if(role==='creator')try{
   const saved=JSON.parse(localStorage.getItem('friday.local'))||{};
   store={tasks:Array.isArray(saved.tasks)?saved.tasks:[],notes:Array.isArray(saved.notes)?saved.notes:[],alarms:Array.isArray(saved.alarms)?saved.alarms:[],activity:Array.isArray(saved.activity)?saved.activity:[]};
  }catch{}
- el('notice').textContent=role==='creator'?'Tasks, notes and recent activity stay on this browser. Reminders need an open tab.':'Session only. Keep this tab open for reminders.';
+ el('notice').textContent=role==='creator'?'Tasks, notes and recent activity are stored locally. Reminders need an open tab.':'Session only. Keep this tab open for reminders.';
+ if(role==='creator')void connectPersonalSync();
 }
-function save(){if(role==='creator')localStorage.setItem('friday.local',JSON.stringify(store))}
+function readSyncMeta(){
+ try{
+  const saved=JSON.parse(localStorage.getItem(syncMetaKey));
+  if(saved&&typeof saved.writerId==='string'&&Array.isArray(saved.records))return {writerId:saved.writerId,records:saved.records};
+ }catch{}
+ return {writerId:FridaySync.createWriterId(),records:[]};
+}
+function writeSyncMeta(){localStorage.setItem(syncMetaKey,JSON.stringify(syncMeta))}
+function save(){
+ if(role!=='creator')return;
+ localStorage.setItem('friday.local',JSON.stringify(store));
+ if(syncEnabled&&!privateMode()){
+  syncMeta.records=FridaySync.reconcile(syncMeta.records,store,syncMeta.writerId);
+  writeSyncMeta();schedulePersonalSync();
+ }
+}
+async function connectPersonalSync(){
+ if(syncChecking||role!=='creator'||privateMode())return;
+ syncChecking=true;
+ try{
+  const status=await api({action:'personal-sync-status'});
+  if(role!=='creator'||!status.enabled||privateMode())return;
+  syncEnabled=true;
+  syncMeta=readSyncMeta();
+  syncMeta.records=FridaySync.reconcile(syncMeta.records,store,syncMeta.writerId);
+  writeSyncMeta();schedulePersonalSync(0);
+ }catch{
+  if(role==='creator')el('notice').textContent='Cloud sync status unavailable. Local data is safe; it will retry when you return.';
+ }finally{syncChecking=false}
+}
+function schedulePersonalSync(delay=700){
+ if(syncTimer)clearTimeout(syncTimer);
+ syncTimer=setTimeout(()=>void syncPersonalData(),delay);
+}
+async function syncPersonalData(){
+ if(!syncEnabled||role!=='creator'||privateMode())return;
+ if(syncRunning){syncAgain=true;return}
+ syncRunning=true;
+ try{
+  syncMeta.records=FridaySync.reconcile(syncMeta.records,store,syncMeta.writerId);
+  writeSyncMeta();
+  const response=await api({action:'personal-sync',records:syncMeta.records});
+  if(role!=='creator'||privateMode())return;
+  syncMeta.records=FridaySync.merge(syncMeta.records,response.records);
+  store=FridaySync.toStore(syncMeta.records);
+  localStorage.setItem('friday.local',JSON.stringify(store));
+  writeSyncMeta();
+  el('notice').textContent='Tasks, notes and reminders synced securely. Reminders need this tab open.';
+ }catch(error){
+  el('notice').textContent='Cloud sync failed; local data is safe. '+error.message;
+ }finally{
+  syncRunning=false;
+  if(syncAgain){syncAgain=false;schedulePersonalSync(0)}
+ }
+}
 try{const vs=localStorage.getItem('friday.voice');if(vs!==null)el('voice').checked=vs==='true'}catch{}
 el('voice').onchange=e=>{try{localStorage.setItem('friday.voice',String(e.target.checked))}catch{}if(!e.target.checked)stopVoice()};
 let voiceSeq=0,googleAudios=[];
@@ -291,7 +349,8 @@ el('compose').onsubmit=async e=>{
 box.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();el('compose').requestSubmit()}};
 for(const btn of document.querySelectorAll('[data-q]'))btn.onclick=()=>{box.value=btn.dataset.q;box.focus();if(box.value==='show tasks')el('compose').requestSubmit()};
 el('new').onclick=()=>{if(!busy)clearChat()};
-el('private').onchange=()=>{if(busy){el('private').checked=!privateMode();return}clearChat();document.querySelector('.suggest').hidden=privateMode();el('notice').textContent=privateMode()?'Single requests only. Notes and history excluded. Device mode runs locally.':'Keep this tab open for reminders.'};
+el('private').onchange=()=>{if(busy){el('private').checked=!privateMode();return}clearChat();document.querySelector('.suggest').hidden=privateMode();el('notice').textContent=privateMode()?'Single requests only. Notes and history excluded. Device mode runs locally.':'Keep this tab open for reminders.';if(!privateMode()&&role==='creator'){if(syncEnabled)schedulePersonalSync(0);else void connectPersonalSync()}};
+window.addEventListener('focus',()=>{if(role==='creator'&&!privateMode()){if(syncEnabled)schedulePersonalSync(0);else void connectPersonalSync()}});
 el('print').onclick=()=>window.print();
 let reco=null,listening=false,userTyped=false;
 box.addEventListener('input',()=>{if(listening)userTyped=true});

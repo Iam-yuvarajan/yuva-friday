@@ -1,1 +1,1 @@
-{"name":"yuva-friday","private":true,"scripts":{"test":"node --test test.cjs","start":"node dev.cjs","build":"node build.cjs"},"engines":{"node":"24.x"},"dependencies":{"@huggingface/transformers":"^3.8.1","pdfjs-dist":"5.4.624"}}
+{"name":"yuva-friday","private":true,"scripts":{"test":"node --test test.cjs","start":"node dev.cjs","build":"node build.cjs"},"engines":{"node":"24.x"},"dependencies":{"@huggingface/transformers":"^3.8.1","@neondatabase/serverless":"^1.2.2","pdfjs-dist":"5.4.624"}}

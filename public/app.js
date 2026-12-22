@@ -25,7 +25,9 @@ try{const vs=localStorage.getItem('friday.voice');if(vs!==null)el('voice').check
 el('voice').onchange=e=>{try{localStorage.setItem('friday.voice',String(e.target.checked))}catch{}if(!e.target.checked)stopVoice()};
 let voiceSeq=0,googleAudios=[];
 function stopVoice(){voiceSeq++;for(const a of googleAudios){try{a.pause()}catch{}}googleAudios=[];window.speechSynthesis?.cancel()}
-function recoLang(){return el('language')?.value==='English'?'en-IN':'ta-IN'}
+try{const ml=localStorage.getItem('friday.micLang');if(ml)el('micLang').value=ml}catch{}
+el('micLang').onchange=e=>{try{localStorage.setItem('friday.micLang',e.target.value)}catch{}};
+function recoLang(){const v=el('micLang')?.value||'auto';return v==='ta'?'ta-IN':'en-IN'}
 if(window.speechSynthesis)speechSynthesis.onvoiceschanged=()=>speechSynthesis.getVoices();
 function pickFemaleVoice(lang){
  const vs=window.speechSynthesis?.getVoices()||[];if(!vs.length)return null;
@@ -36,6 +38,7 @@ function pickFemaleVoice(lang){
   if(/female|zira|neerja|payal|heera|ananya|kalpana|swara|veena|aria|samantha|karen|priya|aditi/i.test(name))s+=20;
   if(/google/i.test(name))s+=16;else if(/natural|online|neural/i.test(name))s+=12;
   if(/david|male|daniel|alex/i.test(name)&&!/female/i.test(name))s-=25;
+  if(/zira|samantha|karen|vicki|fred|tessa/i.test(name))s-=10; // classic robotic voices last resort
   return s;
  };
  return [...vs].sort((a,b)=>score(b)-score(a))[0]||null;
@@ -57,7 +60,7 @@ function romanToTamil(w){
 function tanglishToTamil(text){return text.replace(/[A-Za-z]+/g,w=>{const lw=w.toLowerCase();return TA_WORDS[lw]||romanToTamil(lw)})}
 async function speakGoogle(text,tl,seq){
  const chunks=(text.match(/[^.!?\n]{1,190}(?:[.!?\n]+|$)/g)||[text.slice(0,190)]).filter(c=>c.trim());
- const mk=q=>{const a=new Audio('https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl='+tl+'&q='+encodeURIComponent(q.trim()));a.playbackRate=1.18;a.preload='auto';return a};
+ const mk=q=>{const a=new Audio('https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl='+tl+'&q='+encodeURIComponent(q.trim()));a.playbackRate=1;a.preload='auto';return a};
  let next=chunks.length?mk(chunks[0]):null;
  for(let idx=0;idx<chunks.length;idx++){
   if(seq!==voiceSeq||!next)return;
@@ -80,13 +83,13 @@ function speakText(text,force=false,onDone,forceEnglish=false){
   if(wantTamil){
    const v=pickFemaleVoice('ta-in');
    const norm=v?(v.lang||'').toLowerCase().replace('_','-'):'';
-   if(v&&norm.startsWith('ta')&&window.speechSynthesis){const u=new SpeechSynthesisUtterance(spoken);u.voice=v;u.lang=v.lang;u.rate=1.1;u.pitch=1.05;let called=false;const fin=()=>{if(!called){called=true;onDone?.()}};u.onend=fin;u.onerror=fin;speechSynthesis.speak(u)}
+   if(v&&norm.startsWith('ta')&&window.speechSynthesis){const u=new SpeechSynthesisUtterance(spoken);u.voice=v;u.lang=v.lang;u.rate=1;u.pitch=1;let called=false;const fin=()=>{if(!called){called=true;onDone?.()}};u.onend=fin;u.onerror=fin;speechSynthesis.speak(u)}
    else speakGoogle(spoken,'ta',seq).then(()=>onDone?.());
    return;
   }
   if(window.speechSynthesis){
-   const v=pickFemaleVoice('en-GB')||pickFemaleVoice('en-in')||pickFemaleVoice('en');
-   const u=new SpeechSynthesisUtterance(spoken);if(v)u.voice=v;u.lang=v?v.lang:'en-IN';u.rate=1.1;u.pitch=1.05;let called=false;const fin=()=>{if(!called){called=true;onDone?.()}};u.onend=fin;u.onerror=fin;speechSynthesis.speak(u);
+   const v=pickFemaleVoice('en-IE')||pickFemaleVoice('en-GB')||pickFemaleVoice('en-in')||pickFemaleVoice('en');
+   const u=new SpeechSynthesisUtterance(spoken);if(v)u.voice=v;u.lang=v?v.lang:'en-GB';u.rate=0.98;u.pitch=0.98;let called=false;const fin=()=>{if(!called){called=true;onDone?.()}};u.onend=fin;u.onerror=fin;speechSynthesis.speak(u);
   }
  }catch{onDone?.()}
 }
@@ -232,12 +235,15 @@ function startListening(autoSend=false){
  try{
   reco=new Speech();
   reco.lang=recoLang();
-  reco.interimResults=false;reco.maxAlternatives=1;
+  reco.interimResults=true;reco.maxAlternatives=1;
   userTyped=false;
   reco.onresult=e=>{
-   const txt=e.results[0][0].transcript;
+   let txt='',final=false;
+   for(let i=0;i<e.results.length;i++){txt+=e.results[i][0].transcript;if(e.results[i].isFinal)final=true}
+   txt=txt.trim();if(!txt)return;
    if(userTyped&&box.value.trim())return;
    box.value=txt;box.focus();
+   if(!final){el('hint').textContent='Kekuren Sir... (live)';return}
    if(autoSend){el('hint').textContent='Kettaen Sir, anuppuren...';setTimeout(()=>{if(!busy&&box.value.trim())el('compose').requestSubmit()},200)}
    else el('hint').textContent='Kettaen Sir. Send pannunga, illana type panni edit pannunga.';
   };

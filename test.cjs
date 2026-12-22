@@ -1,23 +1,29 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const app=require('./dev.cjs');
 const fetchLocal=global.fetch;
-let url,cookie;
+let url;
 test.before(async()=>{await new Promise(r=>app.listen(0,'127.0.0.1',r));url='http://127.0.0.1:'+app.address().port;delete process.env.GROQ_API_KEY});
 test.after(()=>app.close());
-const post=(body,token='')=>fetchLocal(url+'/api/chat',{method:'POST',headers:{'Content-Type':'application/json',cookie:token},body:JSON.stringify(body)});
-test('frontend works without a key',async()=>{assert.equal((await fetchLocal(url)).status,200);assert.equal((await post({question:'test'})).status,503)});
+const post=body=>fetchLocal(url+'/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+test('frontend works without a key or sign-in',async()=>{const page=await fetchLocal(url);assert.equal(page.status,200);assert.doesNotMatch(await page.text(),/id="login"|id="signin"|id="password"/);assert.equal((await post({question:'test'})).status,503)});
 test('server files are private',async()=>assert.equal((await fetchLocal(url+'/api/chat.js')).status,404));
-test('guest cannot spend quota',async()=>{process.env.GROQ_API_KEY='fixture';process.env.CREATOR_PASSWORD='testpassword';assert.equal((await post({question:'hello'})).status,401)});
-test('role sign-in',async()=>{const r=await post({action:'login',password:'testpassword'});cookie=r.headers.get('set-cookie').split(';')[0];assert.equal((await r.json()).role,'creator')});
+test('chat API is public and ignores legacy password configuration',async()=>{
+ process.env.GROQ_API_KEY='fixture';process.env.CREATOR_PASSWORD='legacy-password';
+ let sent;global.fetch=async(u,opts)=>{sent=JSON.parse(opts.body);return Response.json({choices:[{message:{content:'answer'}}]})};
+ const status=await post({action:'status'});assert.deepEqual(await status.json(),{ready:true});
+ const r=await post({question:'hello'});assert.equal(r.status,200);assert.equal((await r.json()).reply,'answer');assert.equal(r.headers.get('set-cookie'),null);
+ assert.equal(sent.model,'openai/gpt-oss-20b');
+ const login=await post({action:'login',password:'legacy-password'});assert.equal(login.status,410);assert.equal(login.headers.get('set-cookie'),null);
+});
 test('private mode omits notes and history',async()=>{
  let sent;global.fetch=async(u,opts)=>{sent=opts.body;return Response.json({choices:[{message:{content:'answer'}}]})};
- const r=await post({question:'hello',privateMode:true,notes:'secret',turns:[{role:'user',content:'secret'}]},cookie);
+ const r=await post({question:'hello',privateMode:true,notes:'secret',turns:[{role:'user',content:'secret'}]});
  assert.equal((await r.json()).reply,'answer');assert.ok(!sent.includes('secret'));
 });
-test('creator live-news questions automatically use web search without personal context',async()=>{
+test('public live-news questions automatically use web search without history or notes',async()=>{
  const sent=[];global.fetch=async(u,opts)=>{sent.push(JSON.parse(opts.body));return Response.json({choices:[{message:{content:'answer'}}]})};
  for(const question of ['Who won Bigg Boss Tamil 10?','இன்றைய செய்திகள் என்ன?']){
-  const r=await post({question,notes:'private note',turns:[{role:'user',content:'private history'}]},cookie);
+  const r=await post({question,notes:'private note',turns:[{role:'user',content:'private history'}]});
   assert.equal((await r.json()).reply,'answer');
  }
  for(const body of sent){
@@ -29,7 +35,7 @@ test('creator live-news questions automatically use web search without personal 
 });
 test('private live-news questions do not trigger automatic web search',async()=>{
  let sent;global.fetch=async(u,opts)=>{sent=JSON.parse(opts.body);return Response.json({choices:[{message:{content:'answer'}}]})};
- await post({question:'Who won Bigg Boss Tamil 10?',privateMode:true},cookie);
+ await post({question:'Who won Bigg Boss Tamil 10?',privateMode:true});
  assert.equal(sent.tools,undefined);
 });
 test('weather questions fetch live Hosur conditions without enabling Web',async()=>{
@@ -42,7 +48,7 @@ test('weather questions fetch live Hosur conditions without enabling Web',async(
   const body=JSON.parse(opts.body);calls.push(body);
   return Response.json({choices:[{message:{content:'answer'}}]});
  };
- const r=await post({question:'Will it rain today?'},cookie);
+ const r=await post({question:'Will it rain today?'});
  assert.equal((await r.json()).reply,'answer');
  assert.equal(calls.length,2);
  assert.equal(calls[0].get('latitude'),'12.7353');
@@ -58,7 +64,7 @@ test('daily brief combines weather, news search, and supplied personal data',asy
   provider=JSON.parse(opts.body);
   return Response.json({choices:[{message:{content:'briefing'}}]});
  };
- const r=await post({question:'Good morning Friday',personalContext:{pendingTasks:['Finish the project']}},cookie);
+ const r=await post({question:'Good morning Friday',personalContext:{pendingTasks:['Finish the project']}});
  assert.equal((await r.json()).reply,'briefing');
  assert.equal(provider.model,'openai/gpt-oss-20b');
  assert.deepEqual(provider.tools,[{type:'browser_search'}]);
@@ -76,26 +82,26 @@ test('permitted coordinates override the default weather location',async()=>{
   provider=JSON.parse(opts.body);
   return Response.json({choices:[{message:{content:'answer'}}]});
  };
- await post({question:'Weather here?',coordinates:{latitude:13.08,longitude:80.27}},cookie);
+ await post({question:'Weather here?',coordinates:{latitude:13.08,longitude:80.27}});
  assert.equal(params.get('latitude'),'13.08');
  assert.equal(params.get('longitude'),'80.27');
  assert.match(provider.messages.at(-1).content,/browser-permitted current location/);
 });
 test('device information is included only as approximate browser-reported data',async()=>{
  let sent;global.fetch=async(u,opts)=>{sent=JSON.parse(opts.body);return Response.json({choices:[{message:{content:'answer'}}]})};
- await post({question:'How much RAM does my PC have?',deviceInfo:{platform:'Win32',logicalProcessors:12,memoryGiB:8.5}},cookie);
+ await post({question:'How much RAM does my PC have?',deviceInfo:{platform:'Win32',logicalProcessors:12,memoryGiB:8.5}});
  assert.match(sent.messages.at(-1).content,/platform Win32/);
  assert.match(sent.messages.at(-1).content,/memory 8.5 GiB \(browser estimate\)/);
  assert.match(sent.messages[0].content,/never guess a specific CPU model/);
 });
 test('image analysis uses a currently supported multimodal Groq model',async()=>{
  let sent;global.fetch=async(u,opts)=>{sent=JSON.parse(opts.body);return Response.json({choices:[{message:{content:'image summary'}}]})};
- const r=await post({question:'What is in this image?',image:'data:image/png;base64,AA=='},cookie);
+ const r=await post({question:'What is in this image?',image:'data:image/png;base64,AA=='});
  assert.equal((await r.json()).reply,'image summary');
  assert.equal(sent.model,'qwen/qwen3.8-27b');
  assert.equal(sent.messages.at(-1).content[1].image_url.url,'data:image/png;base64,AA==');
 });
-test('Vercel guest chat uses only free text model',async()=>{
+test('Vercel AI Gateway uses the free text model when its token is present',async()=>{
  process.env.ENABLE_GATEWAY='true';let sent;
  global.fetch=async(u,opts)=>{sent=JSON.parse(opts.body);return Response.json({choices:[{message:{content:'72'}}]})};
  const r=await fetchLocal(url+'/api/chat',{method:'POST',headers:{'Content-Type':'application/json','x-vercel-oidc-token':'fixture'},body:JSON.stringify({question:'27+45'})});

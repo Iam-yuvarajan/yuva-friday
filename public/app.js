@@ -22,24 +22,72 @@ function load(){
 }
 function save(){if(role==='creator')localStorage.setItem('friday.local',JSON.stringify(store))}
 try{const vs=localStorage.getItem('friday.voice');if(vs!==null)el('voice').checked=vs==='true'}catch{}
-el('voice').onchange=e=>{try{localStorage.setItem('friday.voice',String(e.target.checked))}catch{}if(!e.target.checked)window.speechSynthesis?.cancel()};
-function speakText(text){
- if(!el('voice')?.checked||!window.speechSynthesis)return;
+el('voice').onchange=e=>{try{localStorage.setItem('friday.voice',String(e.target.checked))}catch{}if(!e.target.checked)stopVoice()};
+let voiceSeq=0,googleAudios=[];
+function stopVoice(){voiceSeq++;for(const a of googleAudios){try{a.pause()}catch{}}googleAudios=[];window.speechSynthesis?.cancel()}
+if(window.speechSynthesis)speechSynthesis.onvoiceschanged=()=>speechSynthesis.getVoices();
+function pickFemaleVoice(lang){
+ const vs=window.speechSynthesis?.getVoices()||[];if(!vs.length)return null;
+ const fem=v=>/female|zira|neerja|payal|heera|ananya|kalpana|swara|veena|aria|samantha|karen|priya|aditi/i.test(v.name);
+ const norm=v=>(v.lang||'').toLowerCase().replace('_','-');
+ const exact=vs.filter(v=>norm(v)===lang),starts=vs.filter(v=>norm(v).startsWith(lang.split('-')[0])),indian=vs.filter(v=>norm(v).startsWith('en-in'));
+ for(const pool of [exact,starts,indian,vs]){const f=pool.find(fem);if(f)return f}
+ return exact[0]||starts[0]||indian[0]||vs[0]||null;
+}
+const TA_WORDS={sir:'சார்',friday:'பிரைடே',online:'ஆன்லைன்',hi:'ஹாய்',hello:'ஹலோ',ok:'ஓகே',weather:'வெதர்',check:'செக்',wait:'வெயிட்',light:'லைட்',water:'வாட்டர்',phone:'போன்',laptop:'லேப்டாப்',computer:'கம்ப்யூட்டர்',tomorrow:'டுமாரோ',today:'டுடே',music:'மியூசிக்',video:'வீடியோ',super:'சூப்பர்',superb:'சூப்பர்',sollunga:'சொல்லுங்க',sollu:'சொல்லு',epdi:'எப்படி',eppdi:'எப்படி',iruku:'இருக்கு',irukku:'இருக்கு',enna:'என்ன',panna:'பண்ண',vendam:'வேண்டாம்',vanakkam:'வணக்கம்',nandri:'நன்றி',puriyala:'புரியல',konjam:'கொஞ்சம்',romba:'ரொம்ப',semma:'செம்ம',aama:'ஆமா',ama:'ஆமா',illa:'இல்ல',illai:'இல்லை',eppa:'எப்ப',enga:'எங்க',yaar:'யார்',edhu:'எது',adhuku:'அதுக்கு',idhuku:'இதுக்கு',enaku:'எனக்கு',unakku:'உனக்கு',epdi:'எப்படி',eppadi:'எப்படி',eppo:'எப்போ',inge:'இங்கே',anga:'அங்கே',sari:'சரி',seri:'சரி',paaru:'பாரு',kelu:'கேளு',vaanga:'வாங்க',po:'போ',vaa:'வா'};
+function romanToTamil(w){
+ const cons=[['zh','ழ'],['ng','ங'],['nj','ஞ'],['ch','ச'],['sh','ஷ'],['th','த'],['dh','த'],['kh','க'],['gh','க'],['ph','ப'],['bh','ப'],['k','க'],['g','க'],['q','க'],['c','ச'],['j','ஜ'],['z','ஜ'],['t','ட'],['d','ட'],['n','ந'],['p','ப'],['b','ப'],['f','ப'],['m','ம'],['y','ய'],['r','ர'],['l','ல'],['v','வ'],['w','வ'],['s','ச'],['h','ஹ']];
+ const vows=[['aa','ா'],['ee','ீ'],['ii','ீ'],['oo','ோ'],['uu','ூ'],['ae','ே'],['ea','ே'],['ai','ை'],['au','ௌ'],['oa','ோ'],['e','ெ'],['i','ி'],['o','ொ'],['u','ு'],['a','']];
+ const indep={a:'அ',aa:'ஆ',e:'எ',ae:'ஏ',i:'இ',ee:'ஈ',u:'உ',oo:'ஊ',o:'ஒ',oa:'ஓ',ai:'ஐ',au:'ஔ'};
+ let out='',i=0;
+ while(i<w.length){
+  const c=cons.find(([s])=>w.startsWith(s,i));
+  if(!c){const v=vows.find(([s])=>w.startsWith(s,i));if(v){out+=indep[v[0]]||'';i+=v[0].length}else i++;continue}
+  const after=i+c[0].length,v=vows.find(([s])=>w.startsWith(s,after));
+  if(v){out+=c[1]+v[1];i=after+v[0].length}else{out+=c[1]+'்';i=after}
+ }
+ return out;
+}
+function tanglishToTamil(text){return text.replace(/[A-Za-z]+/g,w=>{const lw=w.toLowerCase();return TA_WORDS[lw]||romanToTamil(lw)})}
+async function speakGoogle(text,tl,seq){
+ const chunks=text.match(/[^.!?\n]{1,180}(?:[.!?\n]+|$)/g)||[text.slice(0,180)];
+ for(const chunk of chunks){
+  if(seq!==voiceSeq||!chunk.trim())return;
+  await new Promise(done=>{
+   const a=new Audio('https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl='+tl+'&q='+encodeURIComponent(chunk.trim()));
+   googleAudios=[a];a.onended=done;a.onerror=done;a.play().catch(done);
+  });
+ }
+ if(seq===voiceSeq)googleAudios=[];
+}
+function speakText(text,force=false){
+ if(!force&&!el('voice')?.checked)return;
+ const clean=String(text).replace(/[*_`#>]/g,'').replace(/https?:\/\/\S+/g,'link').replace(/\s+/g,' ').trim().slice(0,500);
+ if(!clean)return;
+ const seq=++voiceSeq;window.speechSynthesis?.cancel();for(const a of googleAudios){try{a.pause()}catch{}}googleAudios=[];
+ const mode=el('language')?.value||'Auto';
+ const hasTamil=/[\u0B80-\u0BFF]/.test(clean);
+ const spoken=mode==='Tanglish'?tanglishToTamil(clean):clean;
+ const wantTamil=mode==='Tamil'||mode==='Tanglish'||hasTamil;
  try{
-  speechSynthesis.cancel();
-  const clean=String(text).replace(/[*_`#>]/g,'').replace(/https?:\/\/\S+/g,'link').replace(/\s+/g,' ').trim().slice(0,500);
-  if(!clean)return;
-  const v=new SpeechSynthesisUtterance(clean);
-  v.lang=el('language').value==='Tamil'||/[\u0B80-\u0BFF]/.test(clean)?'ta-IN':'en-IN';
-  v.rate=el('language').value==='Tanglish'?0.95:1;
-  speechSynthesis.speak(v);
+  if(wantTamil){
+   const v=pickFemaleVoice('ta-in');
+   const norm=v?(v.lang||'').toLowerCase().replace('_','-'):'';
+   if(v&&norm.startsWith('ta')&&window.speechSynthesis){const u=new SpeechSynthesisUtterance(spoken);u.voice=v;u.lang=v.lang;u.rate=1;speechSynthesis.speak(u)}
+   else speakGoogle(spoken,'ta',seq);
+   return;
+  }
+  if(window.speechSynthesis){
+   const v=pickFemaleVoice('en-in')||pickFemaleVoice('en');
+   const u=new SpeechSynthesisUtterance(spoken);if(v)u.voice=v;u.lang=v?v.lang:'en-IN';u.rate=1;speechSynthesis.speak(u);
+  }
  }catch{}
 }
 let greeted=false;
 function greetCreator(){
  if(greeted||role!=='creator')return;greeted=true;
  const g='Hi Sir, Friday online. Sollunga Sir, enna panna vendum?';
- say(g);speakText(g);
+ say(g);speakText('ஹாய் சார், பிரைடே ஆன்லைன். சொல்லுங்க சார், என்ன செய்ய வேண்டும்?');
  el('status').textContent='FRIDAY · CREATOR';el('hint').textContent='Welcome back, Sir. Ask anything.';
 }
 async function api(body,onToken){
@@ -116,7 +164,7 @@ function say(text,user=false){
   const actions=document.createElement('div');
   function button(name,fn){const b=document.createElement('button');b.textContent=name;b.onclick=fn;actions.append(b)}
   button('Copy',()=>navigator.clipboard.writeText(text));
-  if(window.speechSynthesis)button('Read aloud',()=>{speechSynthesis.cancel();const v=new SpeechSynthesisUtterance(text);v.lang=/[\u0B80-\u0BFF]/.test(text)?'ta-IN':'en-IN';speechSynthesis.speak(v)});
+  button('Read aloud',()=>speakText(text,true));
   row.append(actions);
  }
  chat.append(row);row.scrollIntoView({block:'end'});return row;

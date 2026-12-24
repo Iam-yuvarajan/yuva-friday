@@ -1,7 +1,7 @@
 ﻿const test=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
 function session(){
  const nodes=new Map(),el=id=>{if(!nodes.has(id))nodes.set(id,{dataset:{}});return nodes.get(id)};
- const instances=[],sent=[],box={value:''},speechSynthesis={};
+ const instances=[],sent=[],box={value:'',focus(){}},speechSynthesis={};
  class Speech{constructor(){instances.push(this)}start(){this.onstart()}abort(){this.onend?.()}}
  let timer;
  el('compose').requestSubmit=()=>{sent.push(box.value);box.value=''};
@@ -12,7 +12,10 @@ function session(){
  function tick(){const run=timer;timer=null;run?.();return instances.at(-1)}
  function hear(transcript){
   const mic=tick(),results=[[{transcript}]];results[0].isFinal=true;
-  mic.onresult({resultIndex:0,results});return mic;
+  mic.results??=[];mic.results.push(results[0]);
+  mic.onresult({resultIndex:mic.results.length-1,results:mic.results});
+  if(vm.runInContext('phrase',context))tick();
+  return mic;
  }
  return {el,hear,tick,sent,context,speechSynthesis};
 }
@@ -147,4 +150,44 @@ test('Azure playback falls back once, respects private mode and ignores cancelle
  assert.equal(requests.length,2);
  assert.equal(requests[1].locale,'en-IN');
  assert.deepEqual(heard,['Second','Private']);
+});
+
+test('partial recognition previews, then merges final fragments exactly once',()=>{
+ const {el,hear,tick,sent}=session();
+ const mic=hear('Hey Friday');
+ assert.equal(mic.interimResults,true);
+ assert.equal(mic.maxAlternatives,4);
+ const results=mic.results;
+ results.push(Object.assign([{transcript:'what is'}],{isFinal:false}));
+ mic.onresult({resultIndex:1,results});
+ assert.match(el('callStatus').textContent,/what is/);
+ assert.deepEqual(sent,[]);
+ results[1].isFinal=true;
+ mic.onresult({resultIndex:1,results});
+ results.push(Object.assign([{transcript:'the time'}],{isFinal:true}));
+ mic.onresult({resultIndex:1,results});
+ assert.deepEqual(sent,[]);
+ tick();
+ assert.deepEqual(sent,['what is the time']);
+});
+test('mic language takes effect immediately and uncertain text waits for review',()=>{
+ const {el,context,tick,sent}=session(),old=tick();
+ context.recoLang=()=>'ta-IN';
+ el('micLang').onchange({target:{value:'ta'}});
+ const mic=tick();
+ assert.equal(old.onresult,null);
+ assert.equal(mic.lang,'ta-IN');
+ mic.onresult({resultIndex:0,results:[Object.assign([{transcript:'Friday send this',confidence:.3}],{isFinal:true})]});
+ tick();
+ assert.deepEqual(sent,[]);
+ assert.equal(context.box.value,'send this');
+});
+test('use a close wake alternative but ignore unrelated alternatives',()=>{
+ const {tick,sent}=session(),mic=tick(),results=[];
+ for(const first of ['meeting on Friday','hey fried egg']){
+  results.push(Object.assign([{transcript:first},{transcript:'Hey Friday show tasks'}],{isFinal:true}));
+  mic.onresult({resultIndex:results.length-1,results});
+  if(results.length===1)assert.deepEqual(sent,[]);
+ }
+ tick();assert.deepEqual(sent,['show tasks']);
 });

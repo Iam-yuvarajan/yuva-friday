@@ -463,3 +463,33 @@ test('Azure speech is creator-only, escapes XML and handles unavailable service'
   ['AZURE_SPEECH_KEY','AZURE_SPEECH_REGION'].forEach((name,i)=>prior[i]===undefined?delete process.env[name]:process.env[name]=prior[i]);
  }
 });
+
+test('short calls keep a small context and recover when the regular Groq model is limited',async()=>{
+ const original=global.fetch;
+ const names=['LLM_FALLBACK_BASE_URL','LLM_FALLBACK_API_KEY','LLM_FALLBACK_MODEL','GROQ_API_KEY'];
+ const prior=names.map(k=>process.env[k]);
+ names.forEach(k=>delete process.env[k]);process.env.GROQ_API_KEY='fixture';
+ const calls=[];
+ global.fetch=async(u,o)=>{
+  const body=JSON.parse(o.body);calls.push(body);
+  if(calls.length===3)return Response.json({choices:[{message:{content:'recovered'}}]});
+  return new Response('{}',{status:429,headers:{'Retry-After':'37'}});
+ };
+ try{
+  const question={question:'How do birds fly?',voiceCall:true,turns:Array.from({length:8},(_,i)=>({role:i%2?'assistant':'user',content:'x'.repeat(1200)}))};
+  const r=await post(question,cookie,'192.0.2.62');
+  assert.equal((await r.json()).reply,'recovered');
+  assert.equal(calls[2].model,'openai/gpt-oss-20b');
+  assert.equal(calls[2].messages.length,6);
+  assert.equal(calls[2].messages[1].content.length,400);
+  assert.equal(calls[2].max_tokens,320);
+  const limited=await post(question,cookie,'192.0.2.62');
+  assert.equal(limited.status,429);
+  assert.equal(limited.headers.get('retry-after'),'37');
+  assert.match((await limited.json()).reply,/37 seconds/);
+  assert.equal(calls.length,6);
+ }finally{
+  global.fetch=original;
+  names.forEach((k,i)=>prior[i]===undefined?delete process.env[k]:process.env[k]=prior[i]);
+ }
+});

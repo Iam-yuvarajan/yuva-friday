@@ -153,7 +153,6 @@ async function playAzure(text,locale,controller){
 }
 function stopVoice(){voiceSeq++;azureRequest?.abort();azureRequest=null;for(const a of googleAudios){try{a.pause()}catch{}}googleAudios=[];window.speechSynthesis?.cancel()}
 try{const ml=localStorage.getItem('friday.micLang');if(ml==='ta'||ml==='en')el('micLang').value=ml}catch{}
-el('micLang').onchange=e=>{try{localStorage.setItem('friday.micLang',e.target.value)}catch{}};
 function recoLang(){const v=el('micLang')?.value||'auto';return v==='ta'?'ta-IN':'en-IN'}
 window.speechSynthesis?.getVoices();
 function pickFemaleVoice(lang){
@@ -535,7 +534,39 @@ window.addEventListener('pagehide',()=>{
 window.addEventListener('pageshow',e=>{if(e.persisted){pageOpen=true;scheduleMic()}});
 window.addEventListener('focus',syncVoiceFocus);
 document.addEventListener('visibilitychange',syncVoiceFocus);
-const wake=/^(?:(?:hey|hi|ok|okay)[,\s]+)?(?:friday\b|\u0baa\u0bbf\u0bb0\u0bc8\u0b9f\u0bc7)[\s,.:!?-]*/i;
+el('micLang').onchange=e=>{
+ try{localStorage.setItem('friday.micLang',e.target.value)}catch{}
+ detachMic();scheduleMic(0);
+};
+const wake=/^(?:(?:hey|hi|ok|okay|hello|\u0bb9\u0bc7)[,\s]+)?(?:fri[ -]?day\b|fry day\b|(?:\u0baa\u0bbf|\u0baa\u0bcd|\u0b83\u0baa\u0bcd)\u0bb0\u0bc8\u0b9f\u0bc7)[\s,.:!?-]*/i;
+let phraseTimer,phrase='',uncertain=false;
+function clearPhrase(){
+ clearTimeout(phraseTimer);phrase='';uncertain=false;
+}
+function submitPhrase(){
+ const command=phrase,review=uncertain;
+ clearPhrase();
+ if(!command||busy||paused||!inCall||!pageActive()||modal.open||micSetup.open)return;
+ if(box.value.trim()||studio.busy){
+  micStatus('Live call - finish your draft first');scheduleMic();return;
+ }
+ detachMic();
+ box.value=command;
+ if(review){
+  micStatus('Check what I heard, then edit or send');
+  box.focus();return;
+ }
+ micStatus('Live call - replying');
+ el('compose').requestSubmit();
+ scheduleMic();
+}
+function bestTranscript(result,waiting){
+ const first=result[0].transcript.trim();
+ if(!waiting||wake.test(first))return first;
+ // Only use an alternative for a wake word with a close match in the top result.
+ if(!/^(?:(?:hey|hi|hello|okay|ok)[,\s]+)?(?:frid|fry|fried|free day|fright)/i.test(first))return first;
+ return Array.from(result).slice(1).map(a=>a.transcript.trim()).find(t=>wake.test(t))||first;
+}
 function farewell(text){
  const words=text.toLowerCase().replace(/[.,!?:-]+/g,' ').trim().replace(/\s+/g,' ');
  return /^(?:(?:fine|ok|oky|okay) )?(?:friday )?(?:bye(?: bye)?|good ?bye|see (?:ya|you)|stop listening|go to sleep|\u0baa\u0bc8)(?: friday)?$/.test(words);
@@ -547,6 +578,7 @@ function micStatus(message){
  el('pauseMic').textContent=paused?'Resume mic':'Pause mic';
 }
 function detachMic(){
+ clearPhrase();
  clearTimeout(micTimer);
  const old=reco;reco=null;
  if(old){
@@ -591,37 +623,39 @@ function startMic(){
   const mic=reco=new Speech();
   mic.lang=recoLang();
   mic.continuous=true;
-  mic.interimResults=false;
+  mic.interimResults=true;mic.maxAlternatives=4;
+  let processed=0;
   mic.onstart=()=>micStatus(busy?'Live call - thinking':inCall?'Live call - listening':'Say Friday or Hey Friday');
-  mic.onend=()=>{if(reco===mic){reco=null;scheduleMic()}};
-  mic.onerror=e=>{if(reco===mic)micFailure(e.error)};
+  mic.onend=()=>{if(reco===mic){reco=null;if(phrase)submitPhrase();else scheduleMic()}};
+  mic.onerror=e=>{if(reco!==mic)return;if(phrase&&e.error==='no-speech')submitPhrase();else micFailure(e.error)};
   mic.onresult=e=>{
    if(!pageActive()||reco!==mic||modal.open)return;
-   let heard='';
-   for(let i=e.resultIndex;i<e.results.length;i++){
-    if(e.results[i].isFinal)heard+=' '+e.results[i][0].transcript;
-   }
-   heard=heard.trim();
-   if(!heard)return;
-   failures=0;
-   if(!inCall&&!wake.test(heard))return;
-   if(farewell(heard)){changeCall(false);return}
-   if(busy)return;
-   const command=heard.replace(wake,'').trim();
-   if(!command){
+   let partial='';
+   for(let i=Math.max(processed,e.resultIndex??0);i<e.results.length;i++){
+    const result=e.results[i];
+    const heard=bestTranscript(result,!inCall);
+    if(!result.isFinal){partial+=heard+' ';continue}
+    processed=i+1;
+    if(!heard)continue;
+    failures=0;
+    if(!inCall&&!wake.test(heard))continue;
+    if(!phrase&&farewell(heard)){changeCall(false);return}
+    if(busy)continue;
+    const command=phrase?heard:heard.replace(wake,'').trim();
     inCall=true;
-    micStatus('Live call - listening');
-    // Keep the same audio session so a question immediately after the wake word is heard.
-    if(mic.lang!==recoLang())changeCall(true);
-    return;
+    if(!command){micStatus('Live call - listening');continue}
+    if(!phrase&&farewell(command)){changeCall(false);return}
+    const confidence=result[0].confidence;
+    if(confidence>0&&confidence<0.55)uncertain=true;
+    phrase=(phrase+' '+command).trim();
    }
-   if(farewell(command)){changeCall(false);return}
-   detachMic();inCall=true;micStatus('Live call - replying');
-   if(box.value.trim()||studio.busy){
-    micStatus('Live call - finish your draft first');scheduleMic();return;
+   if(!inCall||busy)return;
+   const preview=(phrase+' '+partial).trim();
+   if(preview)micStatus('Hearing: '+preview.slice(-90));
+   if(phrase){
+    clearTimeout(phraseTimer);
+    phraseTimer=setTimeout(submitPhrase,partial?1800:350);
    }
-   box.value=command;el('compose').requestSubmit();
-   scheduleMic();
   };
   mic.start();
  }catch{micFailure('start')}

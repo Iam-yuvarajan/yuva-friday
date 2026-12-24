@@ -5,6 +5,8 @@ import json
 import os
 from pathlib import Path
 import queue
+import re
+from html import unescape
 import subprocess
 import threading
 import time
@@ -45,6 +47,11 @@ class Companion:
         (DATA / 'status.json').write_text(json.dumps({'status': message, 'at': time.time()}))
 
     def say(self, text):
+        text = re.sub(r'【[^】\n]*†[^】\n]*】|[【\[](?:\d+†)?L\d+(?:[ \t]*[-–—][ \t]*L?\d+)?[】\]]'
+                      r'|(?<![\w/#])(?:\d+†)?L[ \t]*\d+(?:[ \t]*[-–—][ \t]*|[ \t]+)L[ \t]*\d+\b', ' ', unescape(text))
+        text = re.sub(r'\\?[*＊∗﹡]', '', text).strip()
+        if not text:
+            return
         self.speaking.set()
         # Text is passed on stdin, never interpolated into a PowerShell expression.
         script = "Add-Type -AssemblyName System.Speech; $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.Speak([Console]::In.ReadToEnd()); $s.Dispose()"

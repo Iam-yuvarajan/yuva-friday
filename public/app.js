@@ -162,10 +162,26 @@ async function speakGoogle(text,tl,seq){
  }
  if(seq===voiceSeq)googleAudios=[];
 }
+function stripLineReferences(text){
+ // Keep code examples and link destinations intact.
+ const range=String.raw`(?<![\w/#])(?:\d+†)?L[ \t]*\d+(?:[ \t]*[-–—][ \t]*|[ \t]+)L[ \t]*\d+\b`;
+ const bracketed=String.raw`【[^】\n]*†[^】\n]*】|[【\[](?:\d+†)?L\d+(?:[ \t]*[-–—][ \t]*L?\d+)?[】\]](?!\()`;
+ const preserve=/```[\s\S]*?```|`[^`\n]*`|https?:\/\/\S+/;
+ const pattern=new RegExp(`${preserve.source}|[ \\t]?(?:${bracketed}|${range})[ \\t]*`,'g');
+ return String(text).replace(pattern,
+  (match,offset,source)=>{
+   if(match.startsWith('`')||match.startsWith('http'))return match;
+   const next=source[offset+match.length];
+   return offset && next && !/\s/.test(source[offset-1]) && !/[.,!?;:\s]/.test(next)?' ':'';
+  });
+}
 function speakText(text,force=false,onDone,forceEnglish=false){
  if(!force&&!el('voice')?.checked)return;
- const clean=String(text).replace(/[*_`#>]/g,'').replace(/https?:\/\/\S+/g,'link').replace(/\s+/g,' ').trim().slice(0,500);
- if(!clean)return;
+ const clean=stripLineReferences(text)
+  .replace(/&(?:ast|midast|#0*42|#x0*2a);/gi,'')
+  .replace(/\\?[*＊∗﹡]|[_`#>]/g,'')
+  .replace(/https?:\/\/\S+/g,'link').replace(/\s+/g,' ').replace(/ +([.,!?])/g,'$1').trim().slice(0,500);
+ if(!clean){onDone?.();return}
  const seq=++voiceSeq;window.speechSynthesis?.cancel();for(const a of googleAudios){try{a.pause()}catch{}}googleAudios=[];
  const mode=forceEnglish?'English':(el('language')?.value||'Auto');
  const hasTamil=/[\u0B80-\u0BFF]/.test(clean);
@@ -260,7 +276,7 @@ el('signin').onsubmit=async e=>{
 };
 function renderReply(row,text){
  row.classList.add('assistant');
- row.innerHTML=DOMPurify.sanitize(marked.parse(String(text),{gfm:true,breaks:true}),{
+ row.innerHTML=DOMPurify.sanitize(marked.parse(stripLineReferences(text),{gfm:true,breaks:true}),{
   ALLOWED_TAGS:['p','br','strong','em','del','h1','h2','h3','h4','h5','h6','ul','ol','li','blockquote','pre','code','hr','table','thead','tbody','tr','th','td','a'],
   ALLOWED_ATTR:['href','title','start','align']
  });
@@ -285,7 +301,7 @@ function say(text,user=false){
  else{
   const actions=document.createElement('div');
   function button(name,fn){const b=document.createElement('button');b.textContent=name;b.onclick=fn;actions.append(b)}
-  button('Copy',()=>navigator.clipboard.writeText(text));
+  button('Copy',()=>navigator.clipboard.writeText(stripLineReferences(text)));
   button('Read aloud',()=>speakText(text,true));
   row.append(actions);
  }

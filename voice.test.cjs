@@ -13,3 +13,19 @@ test('wake handoff preserves commands and detaches stale restart callbacks',()=>
  assert.equal(el('compose').submitted,true);
  assert.equal(recognizer.onend,null);
 });
+test('voice skips emphasis and source markers and resumes after empty replies',()=>{
+ const source=fs.readFileSync('public/app.js','utf8');
+ const heard=[],speechSynthesis={cancel(){},speak(u){heard.push(u.text)}};
+ const context={window:{speechSynthesis},speechSynthesis,voiceSeq:0,googleAudios:[],
+  el:()=>({checked:true}),pickFemaleVoice:()=>null,SpeechSynthesisUtterance:class{constructor(text){this.text=text}}};
+ vm.runInNewContext(source.slice(source.indexOf('function stripLineReferences('),source.indexOf('let greeted=')),context);
+ assert.equal(context.stripLineReferences('**Bills** 【1†L33-L38】 .\nNext [L57-L63].'),'**Bills**.\nNext.');
+ assert.equal(context.stripLineReferences('See `L33-L38` and https://example.org/#L33-L38'),'See `L33-L38` and https://example.org/#L33-L38');
+ context.speakText('Bills L33-L38 . News L 57 L 63.');
+ context.speakText('**Key headlines** ＊India＊ 【1†L21-L30】 .');
+ context.speakText('∗∗News∗∗ \\*today\\* &#42; &ast;',true);
+ let resumed=false;
+ context.speakText('***',false,()=>{resumed=true});
+ assert.deepEqual(heard,['Bills. News.','Key headlines India.','News today']);
+ assert.ok(resumed);
+});

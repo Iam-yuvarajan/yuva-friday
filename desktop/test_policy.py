@@ -2,6 +2,41 @@ import unittest
 from policy import PowerConfirmation, command, verified
 
 class PolicyTests(unittest.TestCase):
+    def test_website_takes_priority_and_releases_microphone(self):
+        from companion import Companion
+        from unittest.mock import MagicMock, patch
+        app = MagicMock(spec=Companion)
+        app.stopped = MagicMock()
+        app.stopped.wait.return_value = False
+        app.paused = MagicMock()
+        app.paused.is_set.return_value = False
+        app.confirm = PowerConfirmation()
+        app.confirm.request('restart', 0)
+        app.in_call = True
+        with patch('companion.PROFILE') as profile, patch('companion.website_active', side_effect=[True, False, False]):
+            profile.read_text.return_value = '{}'
+            app.stopped.is_set.side_effect = [False, False, True, True]
+            Companion.listen(app)
+        self.assertFalse(app.in_call)
+        self.assertIsNone(app.confirm.pending)
+        app.status.assert_any_call('Website active - desktop on standby')
+        app.stream.assert_called_once()
+        app.next_result.assert_not_called()
+
+    def test_titles(self):
+        from companion import Companion
+        from policy import single_title
+        app = Companion.__new__(Companion)
+        app.last_title = 'Boss'
+        self.assertEqual(single_title('Hello Boss Sir!', app.next_title()), 'Hello Sir!')
+        self.assertEqual(single_title('Yes, Sir, Boss.', app.next_title()), 'Yes, Boss.')
+        self.assertEqual(single_title('Bigg Boss Tamil', app.next_title()), 'Bigg Boss Tamil')
+
+    def test_farewells(self):
+        for phrase in ('fine Friday bye', 'oky bye', 'okay bye', 'bye', 'see ya', 'See you!'):
+            self.assertEqual(command(phrase), 'stop')
+        self.assertIsNone(command('tell me how to say bye'))
+
     def test_commands_are_exact(self):
         self.assertEqual(command('shut down my laptop'), 'shutdown')
         self.assertIsNone(command('do not shut down my laptop'))

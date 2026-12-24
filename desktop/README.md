@@ -1,10 +1,10 @@
 # FRIDAY Windows companion
 
-Runs locally in the notification tray, independently of the browser. Windows must be signed in and awake. This is an English-first companion with local Vosk speech recognition and speaker matching. It is separate from the website's browser microphone.
+Runs locally in the notification tray, independently of the browser. Windows must be signed in and awake. This is an English-first companion with local Vosk speech recognition and speaker matching. The companion checks the foreground window title locally. When the Friday website is in front, the companion releases the microphone. Switching away or closing the site returns the companion to wake-word listening. Say Friday again after switching. Both prefer Microsoft Zira for English when available.
 
 Run `powershell -ExecutionPolicy Bypass -File desktop/setup.ps1` once, then open `desktop/Friday.cmd`. Enroll five voice samples, start FRIDAY, and enable automatic startup in the launcher. Quit or pause from the tray menu. Quit the running companion before enrolling again.
 
-Say “Hey Friday, please tell me what you can do” and pause. Continue speaking during the following 60 seconds. Every utterance is compared with your voice profile. Short wake phrases may lack enough speaker information. Say a longer phrase if the tray status says your voice was not verified.
+Say "Friday" or "Hey Friday" to start. The call stays active until you say "bye", "okay bye", "fine Friday bye", "see ya" or "stop listening", or pause from the tray. Anyone nearby can wake or end a call. Commands and chat still require speaker verification. Repeat short requests in a longer sentence if verification fails.
 
 Supported local commands include “open calculator”, “open notepad”, “open Friday”, “lock my laptop”, “shut down my laptop”, “restart my laptop”, “cancel” and “stop listening”. Shutdown and restart require a second verified “confirm shutdown” or “confirm restart” within 20 seconds. The app never runs freeform speech or AI-generated shell commands. Tests do not execute power commands.
 

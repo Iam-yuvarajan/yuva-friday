@@ -8,7 +8,23 @@
 <div class="bar"><label>Attach file<input hidden id="upload" type="file" accept=".pdf,.txt,.csv,.tsv,.md,.json,.html,.htm,.xml,.log,.yaml,.yml,.js,.ts,.jsx,.tsx,.py,.java,.c,.h,.cpp,.css,.sql,.rtf,.jpg,.jpeg,.png,.webp,.gif,.docx,.xlsx,.pptx,.mp3,.wav,.m4a"></label>
 <select id="language" aria-label="Reply language"><option>Auto</option><option>Tamil</option><option>Tanglish</option><option>English</option></select><select id="micLang" aria-label="Mic language"><option value="en">Mic: English / Tanglish</option><option value="ta">Mic: Tamil</option></select>
 <label><input type="checkbox" id="web">Web</label><label><input type="checkbox" id="private">Private</label><label><input type="checkbox" id="voice" checked>Voice</label>
-<button type="button" id="mic">Mic</button><button type="button" id="wakeBtn" aria-pressed="false">Hey Friday</button><button type="button" id="print">PDF</button></div>
+<button type="button" id="mic">Mic</button><button type="button" id="pauseMic">Pause mic</button><button type="button" id="micAccess" aria-haspopup="dialog">Voice settings</button><span role="status" id="callStatus"></span><button type="button" id="print">PDF</button></div>
 <button type="button" id="fileNote" hidden></button></form><div id="notice">Notes and tasks stay in this browser. Reminders require an open tab.</div></footer>
 <dialog><form id="signin"><h2>Sign in to Friday</h2><p>Use your YUVA AI access password.</p><input id="password" type="password" required autocomplete="current-password" placeholder="Access password"><p id="error"></p><button id="cancel" type="button">Cancel</button> <button>Sign in</button></form></dialog>
+<dialog id="micSetup" aria-labelledby="micTitle">
+<h2 id="micTitle">Voice settings</h2>
+<label><input type="checkbox" id="azureVoice" disabled> Azure Neural Voice</label>
+<p id="azureStatus" role="status">Checking availability...</p>
+<label for="replyVoice">Browser voice (English)</label>
+<select id="replyVoice"><option value="">Automatic</option></select>
+<button type="button" id="previewVoice">Preview English</button> <button type="button" id="previewTamil">Preview Tamil</button>
+<p id="voiceInfo">Voice choices depend on your browser and device.</p>
+<h3>Microphone access</h3>
+<p>Choose <strong>Allow while visiting the site</strong> in Chrome or <strong>Always allow</strong> if your browser offers it.</p>
+<p>If no prompt appears, open the site settings beside the address bar, set Microphone to Allow and reload Friday.</p>
+<p>Your browser controls how long access lasts. Closing this page stops browser listening.</p>
+<p>For Windows sign-in, install Friday as a Chrome app. Open chrome://apps, right-click Friday and select Launch at startup. Keep the app open. If listening stops, bring Friday to the front.</p>
+<p id="permissionStatus" role="status"></p>
+<form method="dialog"><button>Close</button> <button type="button" id="requestMic">Allow microphone</button></form>
+</dialog>
 <script src="/runtime/marked.umd.js"></script><script src="/runtime/purify.min.js"></script><script src="/memory.js"></script><script src="/studio.js"></script><script src="/sync.js"></script><script src="/app.js"></script></body></html>

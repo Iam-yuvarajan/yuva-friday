@@ -5,7 +5,9 @@ const fetchLocal=global.fetch;
 let url,cookie;
 test.before(async()=>{await new Promise(r=>app.listen(0,'127.0.0.1',r));url='http://127.0.0.1:'+app.address().port;delete process.env.GEMINI_API_KEY});
 test.after(()=>app.close());
-const post=(body,token='')=>fetchLocal(url+'/api/chat',{method:'POST',headers:{'Content-Type':'application/json',cookie:token},body:JSON.stringify(body)});
+const post=(body,token='',ip='127.0.0.1')=>fetchLocal(url+'/api/chat',{method:'POST',headers:{'Content-Type':'application/json',cookie:token,'x-real-ip':ip},body:JSON.stringify(body)});
+// Keep weather regression cases in a separate test client's rate limit bucket.
+const postWeather=body=>post(body,cookie,'192.0.2.1');
 const xmlEscape=value=>value.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 const rssItem=(title,source,url,pubDate=new Date(Date.now()-60*60*1000).toUTCString())=>'<item><title>'+xmlEscape(title)+'</title><link>https://www.bing.com/news/search?url='+encodeURIComponent(url)+'</link><News:Source>'+xmlEscape(source)+'</News:Source><pubDate>'+pubDate+'</pubDate></item>';
 const rssFeed=(...items)=>'<rss><channel>'+items.join('')+'</channel></rss>';
@@ -122,7 +124,7 @@ test('news tool drops stale, duplicate, and untrusted stories',async()=>{
  const future=new Date(Date.now()+60*60*1000).toUTCString();
  global.fetch=async(u,opts)=>{
   if(String(u).includes('bing.com/news/search'))return feedResponse(rssFeed(
-   rssItem('Verified current headline','The Hindu','https://www.thehindu.com/news/current',new Date(Date.now()-30*60*1000).toUTCString()),
+   rssItem('Verified current headline','The Hindu','https://www.thehindu.com/news/current',new Date().toUTCString()),
    rssItem('Verified current headline','The Hindu','https://www.thehindu.com/news/duplicate',new Date(Date.now()-20*60*1000).toUTCString()),
    rssItem('Old headline','The Hindu','https://www.thehindu.com/news/old',stale),
    rssItem('Future headline','The Hindu','https://www.thehindu.com/news/future',future),
@@ -184,6 +186,41 @@ test('weather questions fetch live Hosur conditions without enabling Web',async(
  const messages=JSON.stringify(calls[1].body.messages);
  assert.match(messages,/Open-Meteo for Hosur/);
  assert.match(messages,/Rain probability today: 20%/);
+});
+test('Sri Lanka temperature survives a provider 400 in streaming chat',async()=>{
+ let params,provider;
+ global.fetch=async(u,o)=>{
+  if(String(u).startsWith('https://api.open-meteo.com/')){
+   params=new URL(u).searchParams;
+   return Response.json({current:{time:'2026-12-22T09:00',temperature_2m:29,apparent_temperature:32,relative_humidity_2m:70,precipitation:0,weather_code:2,wind_speed_10m:7},daily:{time:['2026-12-22'],weather_code:[2],temperature_2m_min:[25],temperature_2m_max:[31],precipitation_probability_max:[20]}});
+  }
+  provider=JSON.parse(o.body);
+  return new Response('bad request',{status:400});
+ };
+ const response=await postWeather({question:'What is the temperature of Sri Lanka',stream:true});
+ assert.equal(response.status,200);
+ assert.equal(params.get('latitude'),'6.9271');
+ assert.equal(params.get('longitude'),'79.8612');
+ assert.equal(params.get('timezone'),'auto');
+ assert.equal(provider.stream,true);
+ assert.match((await response.json()).reply,/Colombo, Sri Lanka.*29°C/);
+});
+test('named cities override device coordinates and unknown places never use Hosur',async()=>{
+ const urls=[];
+ global.fetch=async u=>{
+  const url=new URL(u);
+  urls.push(url);
+  if(url.hostname==='geocoding-api.open-meteo.com')return Response.json(url.searchParams.get('name')==='Kandy'?{results:[{name:'Kandy',country:'Sri Lanka',latitude:7.29,longitude:80.63}]}:{});
+  if(url.hostname==='api.open-meteo.com')return Response.json({current:{time:'09:00',temperature_2m:22},daily:{time:['2026-12-22']}});
+  return new Response('',{status:400});
+ };
+ const response=await postWeather({question:'Weather in Kandy today?',coordinates:{latitude:13,longitude:80}});
+ assert.match((await response.json()).reply,/Kandy, Sri Lanka.*22°C/);
+ assert.equal(urls[1].searchParams.get('latitude'),'7.29');
+ urls.length=0;
+ const unknown=await postWeather({question:'Weather in Nowheresville?'});
+ assert.match((await unknown.json()).reply,/specify a city/);
+ assert.equal(urls.length,1);
 });
 test('weather tool retries once and gives the verified result to the model',async()=>{
  let weatherCalls=0,provider;
@@ -320,5 +357,109 @@ test('Groq fallback switches to a multimodal model for images',async()=>{
   names.forEach((name,index)=>previous[index]===undefined?delete process.env[name]:process.env[name]=previous[index]);
   if(previousGroq===undefined)delete process.env.GROQ_API_KEY;
   else process.env.GROQ_API_KEY=previousGroq;
+ }
+});
+
+test('voice streaming recovers from a lost primary connection',async()=>{
+ const previous=process.env.GROQ_API_KEY,original=global.fetch;
+ process.env.GROQ_API_KEY='mock';
+ let calls=0;
+ global.fetch=async(u,opts)=>{
+  if(++calls===1)throw new TypeError('connection reset');
+  const body=JSON.parse(opts.body);
+  assert.equal(body.stream,true);
+  assert.match(body.messages[0].content,/live voice call/);
+  return new Response('data: {"choices":[{"delta":{"content":"Recovered"}}]}\n\ndata: [DONE]\n\n',{headers:{'Content-Type':'text/event-stream'}});
+ };
+ try{
+  const r=await post({question:'hello',voiceCall:true,stream:true},cookie,'192.0.2.55');
+  assert.match(await r.text(),/Recovered/);
+  assert.equal(calls,2);
+ }finally{
+  global.fetch=original;
+  if(previous===undefined)delete process.env.GROQ_API_KEY;else process.env.GROQ_API_KEY=previous;
+ }
+});
+
+test('stream retries before text only and stops on DONE',async()=>{
+ const original=global.fetch;
+ let calls=0;
+ global.fetch=async()=>{
+  calls++;
+  const data=calls===1?': heartbeat':'data: {"choices":[{"delta":{"content":"hello"}}]}\n\ndata: [DONE]\n\ndata: invalid';
+  return new Response(data,{headers:{'Content-Type':'text/event-stream'}});
+ };
+ try{
+  const response=await post({question:'hi',stream:true},cookie,'192.0.2.56');
+  assert.equal(await response.text(),'data: {"t":"hello"}\n\ndata: [DONE]\n\n');
+  assert.equal(calls,2);
+ }finally{global.fetch=original}
+});
+
+test('PC power questions give local instructions without a provider call',async()=>{
+ const original=global.fetch;
+ let count=0;
+ global.fetch=async()=>{count++;return new Response('',{status:400})};
+ try{
+  for(const [question,action] of [['Can you turn off my PC','Shut down'],['Please restart my laptop','Restart']]){
+   const r=await post({question,deviceInfo:{platform:'Win32'},stream:true},cookie,'192.0.2.57');
+   assert.equal(r.status,200);
+   assert.ok((await r.json()).reply.includes('Start > Power > '+action));
+  }
+  assert.equal(count,0);
+ }finally{global.fetch=original}
+});
+test('rejected device tool transcript retries as plain text',async()=>{
+ const original=global.fetch,calls=[];
+ global.fetch=async(u,o)=>{
+  calls.push(JSON.parse(o.body));
+  return calls.length===1?new Response('',{status:400}):Response.json({choices:[{message:{content:'8 GiB estimate'}}]});
+ };
+ try{
+  const r=await post({question:'How much RAM does my PC have?',deviceInfo:{memoryGiB:8},stream:true},cookie,'192.0.2.58');
+  assert.equal((await r.json()).reply,'8 GiB estimate');
+  assert.equal(calls.length,2);
+  assert.ok(calls[0].tools);
+  assert.equal(calls[1].tools,undefined);
+  assert.match(calls[1].messages.at(-1).content,/8 GiB/);
+  assert.match(calls[1].messages[0].content,/Omit honorifics/);
+ }finally{global.fetch=original}
+});
+
+test('Azure speech is creator-only, escapes XML and handles unavailable service',async()=>{
+ const original=global.fetch,prior=[process.env.AZURE_SPEECH_KEY,process.env.AZURE_SPEECH_REGION];
+ const speech={action:'speech',locale:'en-IN',text:'A & B <break/>'};
+ const call=(body,auth=cookie)=>post(body,auth,'192.0.2.60');
+ const calls=[];
+ global.fetch=async(url,config)=>{
+  calls.push({url,...config});
+  return new Response('mock bytes',{headers:{'Content-Type':'audio/mpeg'}});
+ };
+ try{
+  delete process.env.AZURE_SPEECH_KEY;
+  assert.equal((await call(speech)).status,503);
+  process.env.AZURE_SPEECH_KEY='placeholder';
+  process.env.AZURE_SPEECH_REGION='invalid.example.com';
+  assert.equal((await call(speech)).status,503);
+  process.env.AZURE_SPEECH_REGION='centralindia';
+  assert.equal((await call(speech,'')).status,401);
+  assert.equal((await call({...speech,privateMode:true})).status,403);
+  assert.equal((await call({...speech,text:'x'.repeat(1501)})).status,400);
+  assert.equal((await call({...speech,locale:'other'})).status,400);
+  assert.equal(calls.length,0);
+  assert.equal((await (await call({action:'status'})).json()).azureSpeech,true);
+  const response=await call(speech);
+  assert.equal(response.headers.get('content-type'),'audio/mpeg');
+  assert.equal(await response.text(),'mock bytes');
+  assert.equal(calls[0].url,'https://centralindia.tts.speech.microsoft.com/cognitiveservices/v1');
+  assert.match(calls[0].body,/en-IN-NeerjaNeural/);
+  assert.ok(calls[0].body.includes('A &amp; B &lt;break/&gt;'));
+  await call({...speech,locale:'ta-IN'});
+  assert.match(calls[1].body,/ta-IN-PallaviNeural/);
+  global.fetch=async()=>new Response('provider details',{status:429});
+  assert.equal((await call(speech)).status,503);
+ }finally{
+  global.fetch=original;
+  ['AZURE_SPEECH_KEY','AZURE_SPEECH_REGION'].forEach((name,i)=>prior[i]===undefined?delete process.env[name]:process.env[name]=prior[i]);
  }
 });

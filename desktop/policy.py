@@ -2,6 +2,10 @@
 import math
 import re
 
+def single_title(text, title):
+    return re.sub(r'(^|^(?:hello|hi|yes|okay|sure|welcome back|of course)[, ]+|,\s+)(?:\*{0,2}(?:boss|sir)\*{0,2})(?:[, ]+\*{0,2}(?:boss|sir)\*{0,2})*(?=[,.!?:]|$| (?:how|what|would|can|I|here)\b)',
+                  lambda match: match[1] + title, text, flags=re.I)
+
 def distance(a, b):
     if len(a) != len(b) or not a:
         return 1.0
@@ -19,6 +23,8 @@ def normalized(text):
 
 def command(text):
     text = normalized(text)
+    if re.fullmatch(r'(?:(?:fine|ok|oky|okay) )?(?:friday )?(?:bye(?: bye)?|good ?bye|see (?:ya|you))(?: friday)?', text):
+        return 'stop'
     commands = {
         'shutdown': ['shut down', 'shutdown', 'shut down my laptop', 'shut down the laptop'],
         'restart': ['restart', 'restart my laptop', 'restart the laptop'],

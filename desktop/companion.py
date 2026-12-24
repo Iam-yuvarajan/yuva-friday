@@ -13,12 +13,23 @@ import time
 import urllib.request
 import webbrowser
 
-from policy import PowerConfirmation, command, distance, verified
+from policy import PowerConfirmation, command, distance, verified, single_title
 
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT.parent / '.desktop'
 PROFILE = DATA / 'voice-profile.json'
 CREATE_NO_WINDOW = 0x08000000
+
+
+def website_active():
+    user32 = ctypes.windll.user32
+    user32.GetForegroundWindow.restype = ctypes.c_void_p
+    hwnd = user32.GetForegroundWindow()
+    if not hwnd:
+        return False
+    title = ctypes.create_unicode_buffer(256)
+    user32.GetWindowTextW(ctypes.c_void_p(hwnd), title, len(title))
+    return 'Friday · YUVA AI' in title.value
 
 
 class Companion:
@@ -37,8 +48,9 @@ class Companion:
         self.paused = threading.Event()
         self.speaking = threading.Event()
         self.confirm = PowerConfirmation()
-        self.active_until = 0
+        self.in_call = False
         self.history = []
+        self.last_title = 'Boss'
         self.icon = None
 
     def status(self, message):
@@ -50,15 +62,31 @@ class Companion:
         text = re.sub(r'【[^】\n]*†[^】\n]*】|[【\[](?:\d+†)?L\d+(?:[ \t]*[-–—][ \t]*L?\d+)?[】\]]'
                       r'|(?<![\w/#])(?:\d+†)?L[ \t]*\d+(?:[ \t]*[-–—][ \t]*|[ \t]+)L[ \t]*\d+\b', ' ', unescape(text))
         text = re.sub(r'\\?[*＊∗﹡]', '', text).strip()
-        if not text:
+        if not text or website_active() or self.paused.is_set():
             return
         self.speaking.set()
         # Text is passed on stdin, never interpolated into a PowerShell expression.
-        script = "Add-Type -AssemblyName System.Speech; $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.Speak([Console]::In.ReadToEnd()); $s.Dispose()"
+        script = """
+        Add-Type -AssemblyName System.Speech
+        $s=New-Object System.Speech.Synthesis.SpeechSynthesizer
+        try {
+            try { $s.SelectVoice('Microsoft Zira Desktop') }
+            catch { $s.SelectVoiceByHints([System.Speech.Synthesis.VoiceGender]::Female) }
+            $s.Speak([Console]::In.ReadToEnd())
+        } finally { $s.Dispose() }
+        """
         try:
-            subprocess.run(['powershell.exe', '-NoProfile', '-Command', script],
-                           input=text, text=True, timeout=90, creationflags=CREATE_NO_WINDOW,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            with subprocess.Popen(['powershell.exe', '-NoProfile', '-Command', script],
+                                  stdin=subprocess.PIPE, text=True, creationflags=CREATE_NO_WINDOW,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as speaker:
+                speaker.stdin.write(text)
+                speaker.stdin.close()
+                deadline = time.monotonic() + 90
+                while speaker.poll() is None:
+                    if website_active() or self.paused.is_set() or self.stopped.is_set() or time.monotonic() >= deadline:
+                        speaker.terminate()
+                        break
+                    self.stopped.wait(.1)
         finally:
             self.flush()
             self.speaking.clear()
@@ -79,13 +107,15 @@ class Companion:
         except queue.Full:
             pass
 
-    def next_result(self, timeout=30):
+    def next_result(self, timeout=30, background=False):
         deadline = time.monotonic() + timeout
         while not self.stopped.is_set() and time.monotonic() < deadline:
             try:
                 data = self.audio.get(timeout=.3)
             except queue.Empty:
                 continue
+            if background and (website_active() or self.paused.is_set()):
+                return None
             if self.rec.AcceptWaveform(data):
                 result = json.loads(self.rec.Result())
                 if result.get('text'):
@@ -125,9 +155,11 @@ class Companion:
             messagebox.showerror('Enrollment incomplete', 'Samples were too different. Use a quiet room and try again.', parent=ui)
             ui.destroy(); return
         PROFILE.write_text(json.dumps({'vector': centroid, 'threshold': min(.35, max(.20, spread+.08))}))
-        messagebox.showinfo('Voice enrolled', 'Your local voice profile is ready. Start FRIDAY from the launcher. '
-            'Say Hey Friday, then speak a full command. Short phrases may need repeating.', parent=ui)
+        start = messagebox.askyesno('Voice enrolled', 'Your local voice profile is ready. Start Friday in the Windows tray now?\n\n'
+            'Friday will listen for "Friday" or "Hey Friday" even after you close the browser. '
+            'Use the tray icon to pause or quit. Verified chat requests are sent to Groq when configured.', parent=ui)
         ui.destroy()
+        return start
 
     def execute(self, action):
         if action in ('shutdown', 'restart'):
@@ -145,7 +177,11 @@ class Companion:
         elif action in ('calculator', 'notepad'):
             subprocess.Popen(['calc.exe' if action == 'calculator' else 'notepad.exe'])
         elif action == 'stop':
-            self.active_until = 0; self.say('I will wait for Hey Friday.')
+            self.in_call = False; self.confirm.pending = None; self.say('I will wait for Hey Friday.')
+
+    def next_title(self):
+        self.last_title = 'Boss' if self.last_title == 'Sir' else 'Sir'
+        return self.last_title
 
     def chat(self, text):
         from dotenv import dotenv_values
@@ -153,8 +189,9 @@ class Companion:
         key = os.environ.get('GROQ_API_KEY') or config.get('GROQ_API_KEY')
         if not key:
             self.say('Cloud chat is not configured. I can open apps, lock, restart, or shut down your laptop.'); return
+        title = self.next_title()
         messages = [{'role': 'system', 'content': 'You are Friday, a respectful voice assistant. '
-            'Address the user as Sir. Respond briefly in English for speech. '
+            f'When addressing the user, use only {title} once. Never combine titles. Respond briefly in English for speech. '
             'You cannot execute commands. Never claim you have controlled the computer.'}]
         messages += self.history[-12:] + [{'role': 'user', 'content': text}]
         request = urllib.request.Request('https://api.groq.com/openai/v1/chat/completions',
@@ -163,6 +200,7 @@ class Companion:
         try:
             with urllib.request.urlopen(request, timeout=25) as response:
                 reply = json.load(response)['choices'][0]['message']['content']
+            reply = single_title(reply, title)
             self.history += [{'role': 'user', 'content': text}, {'role': 'assistant', 'content': reply}]
             self.say(reply)
         except Exception:
@@ -173,39 +211,55 @@ class Companion:
         profile = json.loads(PROFILE.read_text())
         while not self.stopped.is_set():
             try:
+                if website_active() or self.paused.is_set():
+                    self.confirm.pending = None
+                    self.in_call = False
+                    self.status('Microphone paused' if self.paused.is_set() else 'Website active - desktop on standby')
+                    while not self.stopped.wait(.15) and (self.paused.is_set() or website_active()):
+                        pass
+                    continue
+                self.flush()
                 with self.stream():
                     self.status('Listening for Hey Friday')
                     while not self.stopped.is_set():
-                        if self.paused.is_set():
-                            self.flush(); self.stopped.wait(.3); continue
-                        result = self.next_result(2)
+                        if self.paused.is_set() or website_active():
+                            break
+                        result = self.next_result(2, background=True)
+                        if self.paused.is_set() or website_active():
+                            break
                         if not result:
                             continue
                         text = result['text']
-                        wake = re.search(r'\b(?:hey |hi |okay )?friday\b', text)
-                        if not wake and time.monotonic() > self.active_until:
-                            continue
-                        if not verified(result, profile):
-                            self.status('Voice not verified; speak a longer sentence')
+                        wake = re.match(r'(?:(?:hey|hi|okay|ok) )?friday\b', text)
+                        if not (wake or self.in_call):
                             continue
                         if wake:
                             text = text[wake.end():].strip()
-                        self.active_until = time.monotonic()+60
+                        # Short wake and exit phrases only change the listening state.
+                        if command(text) == 'stop':
+                            self.execute('stop')
+                            self.status('Listening for Friday or Hey Friday')
+                            continue
+                        if wake and not text:
+                            self.in_call = True
+                            self.confirm.pending = None
+                            self.say(f'Yes {self.next_title()}, how can I help?')
+                            continue
+                        if not text or not verified(result, profile):
+                            self.status('Voice not verified; speak a longer sentence')
+                            continue
+                        self.in_call = True
                         power = self.confirm.accept(text, time.monotonic())
                         if power:
                             # /t 0 avoids Windows' implicit forced app closure with timed shutdown.
                             self.say('Confirmed. ' + power + ' now.')
                             subprocess.run(['shutdown.exe', '/s' if power == 'shutdown' else '/r', '/t', '0'],
                                            creationflags=CREATE_NO_WINDOW)
-                        elif not text:
-                            self.say('Yes Sir, how can I help?')
                         elif command(text):
                             self.execute(command(text))
                         else:
                             self.chat(text)
-                        if command(text) != 'stop':
-                            self.active_until = time.monotonic()+60
-                        self.status('Conversation active; say stop listening to finish')
+                        self.status('Conversation active; say bye to finish')
             except Exception:
                 self.status('Microphone unavailable; retrying in 5 seconds')
                 self.stopped.wait(5)
@@ -215,7 +269,7 @@ class Companion:
         from PIL import Image
         def pause(icon, item):
             if self.paused.is_set(): self.paused.clear(); self.status('Listening for Hey Friday')
-            else: self.paused.set(); self.active_until=0; self.status('Microphone paused')
+            else: self.paused.set(); self.in_call=False; self.confirm.pending=None; self.status('Microphone paused')
         def quit_app(icon, item):
             self.stopped.set(); self.status('Stopped'); icon.stop()
         self.icon = pystray.Icon('Friday', Image.open(ROOT.parent/'public/friday-icon-192.png'),
@@ -236,7 +290,8 @@ def main():
         if not args.enroll and not PROFILE.exists():
             ctypes.windll.user32.MessageBoxW(None,'Enroll your voice using the FRIDAY launcher first.','FRIDAY',0); return
         app=Companion()
-        app.enroll() if args.enroll else app.run()
+        if not args.enroll or app.enroll():
+            app.run()
     except Exception as error:
         (DATA/'status.json').write_text(json.dumps({'status': 'Startup failed', 'error': type(error).__name__}))
         ctypes.windll.user32.MessageBoxW(None,'FRIDAY could not start. Check the microphone and run setup again.','FRIDAY',0)

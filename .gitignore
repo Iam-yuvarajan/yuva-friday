@@ -3,6 +3,7 @@
 .vercel/
 node_modules/
 .desktop/
+.Azure/
 __pycache__/
 memory.json
 *.log
